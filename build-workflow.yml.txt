@@ -6,7 +6,7 @@ on:
     branches: [ main, master ]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -33,10 +33,29 @@ jobs:
       - name: Install npm packages
         run: npm install --no-audit --no-fund
 
-      - name: Build APK (tries the full version, then safer versions automatically)
+      - name: Build APK (tries every component, drops the ones that break the build)
         run: bash scripts/build.sh
 
-      - name: Upload APK
+      - name: Publish the APK as a Release (a plain .apk file, no zip)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" out/Jexi-*.apk --title "Jexi build ${{ github.run_number }}" --notes-file out/NOTES.txt \
+            || gh release upload "$TAG" out/Jexi-*.apk --clobber
+
+      - name: Upload APK (direct file, not zipped)
+        id: rawapk
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/Jexi-*.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload APK (zip fallback)
+        if: steps.rawapk.outcome != 'success'
         uses: actions/upload-artifact@v4
         with:
           name: Jexi-APK
