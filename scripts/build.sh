@@ -70,6 +70,12 @@ while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
   # decide what to drop (look only at the error lines)
   ERRTXT="out/logs/errors-$ATTEMPT.txt"
   errlines "$LOG" "$ERRTXT"
+  {
+    echo "#### Attempt $ATTEMPT failed (components: ${CSV:-none}, code $RC)"
+    echo '```'
+    head -n 40 "$ERRTXT"
+    echo '```'
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   DROPPED=""
   NEW=""
   for c in $COMPS; do
@@ -109,6 +115,10 @@ if [ -z "$BUILT" ]; then
   echo "::error::No variant could be built. Download the 'build-logs' artifact (or copy the red lines above) and send them."
   exit 1
 fi
+{
+  echo "Variant: $BUILT"
+  echo "(brain = offline AI, assist = assistant button, wake = Hey Jexi, msgs = read/reply to messages, voice = offline Persian voice installer)"
+} > out/NOTES.txt
 {
   echo "### Jexi APK built"
   echo "Variant: **$BUILT**"
