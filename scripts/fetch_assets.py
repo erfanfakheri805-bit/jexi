@@ -17,7 +17,7 @@ MODEL_URLS = [
 def get_font():
     try:
         tmp = tempfile.mkdtemp()
-        subprocess.run(["npm", "pack", "vazirmatn", "--silent"], cwd=tmp, check=True, timeout=240)
+        subprocess.run(["npm", "pack", "vazirmatn", "--silent"], cwd=tmp, check=True, timeout=90)
         tgz = glob.glob(os.path.join(tmp, "*.tgz"))[0]
         with tarfile.open(tgz) as t:
             t.extractall(tmp)
@@ -50,9 +50,17 @@ def get_font():
         print("font: skipped ->", e)
 
 
+CACHE_DIR = ROOT / ".cache" / "vosk-model-fa"
+
+
 def get_model():
     if MODEL_DIR.exists() and any(MODEL_DIR.iterdir()):
         print("model: already present")
+        return
+    if CACHE_DIR.exists() and any(CACHE_DIR.iterdir()):
+        MODEL_DIR.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(CACHE_DIR, MODEL_DIR)
+        print("model: copied from cache")
         return
     for url in MODEL_URLS:
         try:
@@ -78,6 +86,13 @@ def get_model():
                 shutil.rmtree(MODEL_DIR)
             shutil.copytree(root, MODEL_DIR)
             (MODEL_DIR / "model-version.txt").write_text(os.path.basename(url), encoding="utf-8")
+            try:
+                CACHE_DIR.parent.mkdir(parents=True, exist_ok=True)
+                if CACHE_DIR.exists():
+                    shutil.rmtree(CACHE_DIR)
+                shutil.copytree(MODEL_DIR, CACHE_DIR)
+            except Exception as ce:
+                print("model: cache skipped ->", ce)
             print("model: installed from", url)
             return
         except Exception as e:
@@ -86,6 +101,9 @@ def get_model():
 
 
 if __name__ == "__main__":
+    if os.environ.get("JEXI_SKIP_FETCH"):
+        print("fetch skipped (JEXI_SKIP_FETCH)")
+        sys.exit(0)
     get_font()
     get_model()
     sys.exit(0)

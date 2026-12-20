@@ -79,6 +79,11 @@
       if (r.choices) return { choices: r.choices.map((c) => ({ label: c.name + ' · ' + c.number, args: Object.assign({}, a, { number: c.number, to: c.name }) })) };
       return { args: Object.assign({}, a, { number: r.number }), label: 'این پیام رو برای ' + r.label + ' بفرستم؟\n«' + a.text + '»' };
     }
+    if (name === 'reply') {
+      if (!a.text) return { error: 'چی بنویسم؟' };
+      if (!a.to) return { error: 'جواب کدوم پیام رو بدم؟' };
+      return { args: a, label: 'این جواب رو برای «' + a.to + '» بفرستم؟\n«' + a.text + '»' };
+    }
     return { args: a, label: '' };
   }
 
@@ -246,6 +251,28 @@
     } catch (e) { return bad('نتونستم اعلان‌ها رو بخونم.'); }
   };
 
+  T.reply = async (a) => {
+    if (!J.native.has('JexiMsg')) return bad('جواب دادن به پیام‌ها تو این بیلد نیست (نسخهٔ ساده ساخته شده).');
+    try {
+      const r = await J.native.callPlug('JexiMsg', 'reply', { to: a.to || '', text: a.text || '' });
+      if (r.ok) return ok('جواب رو فرستادم ✉️');
+      if (r.reason === 'listener_off') return bad('برای جواب دادن به پیام‌ها باید «خواندن اعلان‌ها» برای جکسی روشن باشه. از تب «توانایی‌ها» فعالش کن.');
+      return bad('پیام تازه‌ای از «' + (a.to || 'این شخص') + '» پیدا نکردم که بشه جوابش رو داد (اعلانش باید هنوز تو نوار اعلان‌ها باشه و دکمهٔ «پاسخ» داشته باشه).');
+    } catch (e) { return bad('نتونستم جواب بدم.'); }
+  };
+
+  T.messages = async () => {
+    if (J.native.has('JexiMsg')) {
+      try {
+        const r = await J.native.callPlug('JexiMsg', 'list', { limit: 8 });
+        if (!r.enabled) return bad('برای خوندن پیام‌ها باید «خواندن اعلان‌ها» رو برای جکسی روشن کنی. از تب «توانایی‌ها» فعالش کن.');
+        if (!r.items.length) return ok('پیام تازه‌ای نیومده 🎉', r);
+        return ok('پیام‌های اخیر:\n' + r.items.map((m) => '• ' + m.sender + ' (' + m.app + '): ' + m.text).join('\n') + '\n\nبرای جواب بگو: «به ' + r.items[0].sender + ' جواب بده …»', r);
+      } catch (e) { /* fall back to plain notifications */ }
+    }
+    return T.notifications();
+  };
+
   // notes / memory / tasks
   T.note = async (a) => {
     if (a.op === 'list') {
@@ -314,11 +341,12 @@
   });
 
   // ---- registry -----------------------------------------------------------------------------
-  const RISKY = new Set(['call', 'sms']);
+  const RISKY = new Set(['call', 'sms', 'reply']);
   const NAMES = Object.keys(T);
 
   function normArgs(name, a) {
     a = Object.assign({}, a || {});
+    if (name === 'reply') { if (!a.to && a.name) a.to = a.name; if (!a.text && a.message) a.text = a.message; }
     if (name === 'call' || name === 'sms') { if (!a.to && a.name) a.to = a.name; if (!a.to && a.number) a.to = a.number; if (!a.text && a.body) a.text = a.body; if (!a.text && a.message) a.text = a.message; }
     if (name === 'alarm') { if (a.h == null && a.hour != null) a.h = +a.hour; if (a.m == null && a.minute != null) a.m = +a.minute; if (a.m == null) a.m = 0; }
     if (name === 'timer' && a.sec == null) { if (a.seconds != null) a.sec = +a.seconds; else if (a.minutes != null) a.sec = Math.round(+a.minutes * 60); }

@@ -31,6 +31,7 @@
     const c = pending.c;
     if (pending.handle && pending.handle.close) pending.handle.close(yes);
     pending = null;
+    if (c.run) { await c.run(yes); return; }
     if (!yes) { io.say(J.say('cancelled')); return; }
     const r = await J.tools.act(c.tool, c.args, { confirmed: true });
     await showResult(io, r, c.tool, c.args);
@@ -110,11 +111,12 @@
   // ---- talk -----------------------------------------------------------------------------------
   async function talk(io, kind) {
     if (kind === 'greet') return io.say(J.say(J.greetKind()));
-    if (kind === 'joke') return io.say(J.joke());
+    if (kind === 'joke') return io.say(J.joke(), { mood: 'happy' });
     if (kind === 'roast') return io.say(J.S.profile.tone === 'pro' ? 'ترجیح می‌دم با احترام حرف بزنم 😊 ولی اگه خواستی، از تنظیمات لحن «تیکه‌انداز» رو انتخاب کن.' : J.roast());
     if (kind === 'brief') return brief(io);
     const map = { howru: 'howru', who: 'who', thanks: 'thanks', cheer: 'cheer', support: 'support', friend: 'friend', present: 'present', goodnight: 'goodnight', crisis: 'crisis' };
-    return io.say(J.say(map[kind] || 'unknown_short'));
+    const mood = ({ thanks: 'happy', cheer: 'happy', friend: 'happy', howru: 'happy', support: 'sad', crisis: 'sad' })[kind] || '';
+    return io.say(J.say(map[kind] || 'unknown_short'), { mood });
   }
 
   // ---- operator (multi-step on-screen work) -------------------------------------------------------
@@ -129,6 +131,82 @@
     } catch (e) { io.say('وسط کار خطا خورد: ' + J.brain.explain(e)); }
     flags.operating = false;
     io.status('');
+  }
+
+  // ---- "make yourself smarter": download + activate the offline brain ---------------------------
+  async function startUpgrade(io, m, mobile) {
+    const r = await J.local.start({ model: m.key, mobile: !!mobile });
+    if (r.ok) {
+      io.say('شروع شد! دارم مغز «' + m.title + '» (' + J.local.sizeText(m.mb) + ') رو دانلود می‌کنم. می‌تونی از برنامه بیرون بری؛ دانلود ادامه پیدا می‌کنه. وقتی تموم شد خودم فعالش می‌کنم و بهت خبر می‌دم 🧠' + (mobile ? '' : '\n(فقط با وای‌فای دانلود می‌شه تا حجم اینترنتت نسوزه.)'));
+      if (!mobile) io.choices({ prompt: '', items: [{ label: '📶 با دیتای همراه هم دانلود کن', run: async () => { await J.local.cancel(); await startUpgrade(io, m, true); } }] });
+      return;
+    }
+    if (r.reason === 'space') { io.say('جای خالی گوشی برای این مغز کافی نیست (حدود ' + J.local.sizeText(Math.round(m.mb * 1.15 + 150)) + ' لازمه). یه کم جا باز کن و دوباره بگو «خودت رو باهوش‌تر کن».'); return; }
+    io.say('نتونستم دانلود رو شروع کنم' + (r.message ? ' (' + String(r.message).slice(0, 80) + ')' : '') + '.');
+  }
+
+  async function upgrade(io, op) {
+    const st = J.S.settings.local;
+    const info = await J.local.info();
+    if (!info.supported) {
+      io.say('این نسخهٔ برنامه مغز آفلاین نداره (بیلد ساده ساخته شده یا اندروید گوشی خیلی قدیمیه). راه دیگه: توی «تنظیمات» یه کلید رایگان Gemini یا Groq وصل کن تا هوشمندتر بشم.');
+      io.choices({ prompt: '', items: [{ label: '⚙️ باز کردن تنظیمات مغز', run: async () => io.gotoTab('settings') }] });
+      return;
+    }
+    if (st.ready && st.state === 'ready') {
+      const m = J.local.models[st.model];
+      const bigger = J.local.recommend(info);
+      io.say('مغز آفلاینم همین الان فعاله ✅ (' + m.title + '، ' + m.params + '). بدون اینترنت هم فکر می‌کنم.' + (bigger && bigger.key !== m.key && op !== 'status' ? '\nگوشیت رم کافی داره؛ می‌تونم مغز بزرگ‌تر و هوشمندتر (' + J.local.sizeText(bigger.mb) + ') هم بذارم.' : ''));
+      if (bigger && bigger.key !== m.key && op !== 'status') io.choices({ prompt: '', items: [{ label: '🚀 مغز بزرگ‌تر', run: async () => startUpgrade(io, bigger, false) }] });
+      return;
+    }
+    if (st.state === 'downloading') { io.say('دارم مغز جدیدم رو دانلود می‌کنم: ' + J.faDigits(J.local.progress.pct || 0) + '٪ ⏳'); return; }
+    if (op === 'status') { io.say('هنوز مغز آفلاین ندارم. بگو «خودت رو باهوش‌تر کن» تا خودم دانلودش کنم.'); return; }
+    const m = J.local.recommend(info);
+    if ((info.freeMB || 0) < m.mb * 1.15 + 150) { io.say('جای خالی گوشی برای مغز آفلاین کافی نیست. حدود ' + J.local.sizeText(Math.round(m.mb * 1.15 + 150)) + ' جا لازمه.'); return; }
+    askConfirm(io, {
+      label: 'برای اینکه خودم رو باهوش‌تر کنم یه مغز آفلاین «' + m.title + '» (' + m.params + '، حدود ' + J.local.sizeText(m.mb) + ') دانلود می‌کنم. فقط یک بار، فقط با وای‌فای؛ بعدش بدون اینترنت و رایگان فکر می‌کنم.\nصادقانه: از مدل‌های بزرگ آنلاین ضعیف‌ترم و فارسی‌م متوسطه، ولی خصوصی و همیشه همراهتم. شروع کنم؟',
+      run: async (yes) => { if (yes) await startUpgrade(io, m, false); else io.say(J.say('cancelled')); },
+    });
+  }
+
+  // ---- always listening ("Hey Jexi") ---------------------------------------------------------------
+  function wakeFail(r) {
+    if (r.reason === 'no_permission') return 'اجازهٔ میکروفون رو نداری؛ از تب «توانایی‌ها» فعالش کن.';
+    if (r.reason === 'no_model') return 'مدل تشخیص گفتار آفلاین تو این بیلد نیست، پس نمی‌تونم همیشه گوش بدم.';
+    if (r.reason === 'unsupported') return 'گوش‌دادن همیشگی تو این بیلد نیست (نسخهٔ ساده ساخته شده).';
+    return 'روشن نشد' + (r.message ? ' (' + String(r.message).slice(0, 90) + ')' : '') + '.';
+  }
+
+  async function wakeIntent(io, on) {
+    if (!J.wake.available()) { io.say('گوش‌دادن همیشگی تو این بیلد نیست (نسخهٔ ساده ساخته شده). فعلاً می‌تونی از دکمهٔ دستیار یا اعلان دائمی استفاده کنی.'); return; }
+    if (!on) { await J.wake.stop(); io.say('باشه، دیگه همیشه گوش نمی‌دم. هر وقت خواستی بگو «همیشه گوش به زنگ باش».'); return; }
+    const st = await J.wake.status();
+    if (!st.model) { io.say('برای «هی ' + (J.S.profile.aiName || 'جکسی') + '» به مدل تشخیص گفتار آفلاین نیاز دارم و تو این بیلد نیست.'); return; }
+    askConfirm(io, {
+      label: 'روشنش کنم؟ یه اعلان دائمی می‌ذاره و میکروفون همیشه باز می‌مونه (باتری بیشتری مصرف می‌شه). همه‌چیز فقط روی خود گوشی پردازش می‌شه. برای دقت بهتر، از تنظیمات «آموزش صدای من» رو هم انجام بده.',
+      run: async (yes) => {
+        if (!yes) { io.say(J.say('cancelled')); return; }
+        const r = await J.wake.start();
+        io.say(r.ok ? 'روشن شد 🎙️ بگو «هی ' + (J.S.profile.aiName || 'جکسی') + '»!' + (st.overlay ? '' : '\n(برای اینکه وقتی تو برنامهٔ دیگه‌ای هستی هم بیام جلو، از «توانایی‌ها» اجازهٔ «نمایش روی برنامه‌ها» رو بده.)') : wakeFail(r), { mood: r.ok ? 'happy' : '' });
+      },
+    });
+  }
+
+  // ---- offline Persian voice ------------------------------------------------------------------------
+  async function voiceInstall(io) {
+    const caps = await J.voice.refreshCaps();
+    if (caps.ttsFa) { io.say('صدای فارسی همین الان آماده‌ست ✅' + (caps.ttsEngine ? ' (موتور: ' + caps.ttsEngine + ')' : '') + '. اگه صدا نمیاد، تو تنظیمات «جواب‌ها رو با صدا بگو» رو روشن کن.'); return; }
+    if (!J.voiceKit.available()) { io.say('نصب خودکار صدا تو این بیلد نیست. یه موتور «تبدیل متن به گفتار فارسی» نصب کن و در تنظیمات صدای گوشی فعالش کن؛ بعدش جکسی خودش پیداش می‌کنه.'); return; }
+    askConfirm(io, {
+      label: 'گوشی‌ت صدای فارسی نداره. می‌تونم یه موتور صدای فارسی آفلاین (حدود ۸۵ مگابایت) دانلود و نصب کنم؛ اندروید موقع نصب ازت تأیید می‌گیره و بعدش جکسی خودش ازش استفاده می‌کنه. شروع کنم؟',
+      run: async (yes) => {
+        if (!yes) { io.say(J.say('cancelled')); return; }
+        const r = await J.voiceKit.start({});
+        if (r.ok) io.say('دارم صدا رو دانلود می‌کنم (فقط با وای‌فای). وقتی تموم شد صفحهٔ نصب اندروید باز می‌شه؛ «نصب» رو بزن 🔊');
+        else io.say(r.reason === 'not_found' ? 'سرور صدا در دسترس نیست (احتمالاً فیلترینگ). با فیلترشکن دوباره بگو «صدای فارسی نصب کن».' : 'نتونستم دانلود رو شروع کنم.');
+      },
+    });
   }
 
   // ---- run one understood intent -----------------------------------------------------------------
@@ -168,7 +246,7 @@
       case 'date': return act('date', {});
       case 'battery': return act('battery', {});
       case 'weather': return act('weather', a);
-      case 'notifications': return act('notifications', {});
+      case 'notifications': return act('messages', {});
       case 'search': return act('search', a);
       case 'maps': return act('maps', a);
       case 'identity':
@@ -186,11 +264,19 @@
         if (a.op === 'click') return act('screen_click', a);
         if (a.op === 'type') return act('screen_type', a);
         return;
-      case 'operate': {
-        const h = io.confirm({ label: 'می‌خوای «' + a.goal + '» رو خودم روی صفحه انجام بدم؟ هر لحظه بگی «بس کن» متوقف می‌شم و هیچ‌وقت پرداخت یا انتقال پول انجام نمی‌دم.', yes: () => { if (h && h.close) h.close(true); pending = null; operator(io, a.goal); }, no: () => { if (h && h.close) h.close(false); pending = null; io.say(J.say('cancelled')); } });
-        pending = { type: 'confirm', c: { tool: '_operate', args: a }, handle: h, custom: true };
-        return;
-      }
+      case 'operate':
+        return askConfirm(io, { label: 'می‌خوای «' + a.goal + '» رو خودم روی صفحه انجام بدم؟ هر لحظه بگی «بس کن» متوقف می‌شم و هیچ‌وقت پرداخت یا انتقال پول انجام نمی‌دم.', run: async (yes) => { if (yes) operator(io, a.goal); else io.say(J.say('cancelled')); } });
+      case 'upgrade': return upgrade(io, a.op);
+      case 'reply':
+        if (!a.text) return askSlot(io, 'text', a, 'reply', 'چی بنویسم؟');
+        return act('reply', a);
+      case 'wake': return wakeIntent(io, a.on);
+      case 'voiceinstall': return voiceInstall(io);
+      case 'teach':
+        if (!J.learn.addAlias(a.phrase, a.cmd)) return io.say('نفهمیدم چی رو یاد بگیرم؛ بگو «وقتی گفتم X یعنی Y».');
+        return io.say('باشه! از این به بعد وقتی بگی «' + a.phrase + '» یعنی «' + a.cmd + '» و همونو انجام می‌دم ✅');
+      case 'wrong':
+        return io.say(J.learn.forgetLast() ? 'باشه، اون رو فراموش کردم.' : 'چیزی که تازه یاد گرفته باشم پیدا نکردم.');
       case 'income': return incomeSay(io, a);
       case 'help': return io.say(J.helpText());
       case 'talk': return talk(io, a.kind);
@@ -207,9 +293,15 @@
         io.typing(false);
         io.status('');
         if (out.say) io.say(out.say);
+        const done = [];
         for (const a of out.actions.slice(0, 4)) {
           if (!J.tools.run[a.tool]) continue;
-          await showResult(io, await J.tools.act(a.tool, a.args), a.tool, a.args);
+          const r = await J.tools.act(a.tool, a.args);
+          done.push({ a, r });
+          await showResult(io, r, a.tool, a.args);
+        }
+        if (done.length && done.every((x) => x.r && x.r.ok && !x.r.confirm && !x.r.choices) && !done.some((x) => x.a.tool === 'call' || x.a.tool === 'sms')) {
+          if (J.learn.add(text, done.map((x) => ({ tool: x.a.tool, args: x.a.args })))) io.say('✨ این دستور رو یاد گرفتم؛ دفعهٔ بعد خودم، سریع و بدون مغز آنلاین انجامش می‌دم. (اگه اشتباه بود بگو «اشتباه بود».)', { silent: true });
         }
         if (!out.say && !out.actions.length) io.say(J.say('unknown_short'));
       } catch (e) {
@@ -236,17 +328,7 @@
     if (pending) {
       if (pending.type === 'confirm') {
         const yn = J.nlu.yesNo(text);
-        if (yn) {
-          if (pending.custom) {
-            const h = pending.handle;
-            const goal = pending.c.args.goal;
-            pending = null;
-            if (h && h.close) h.close(yn === 'yes');
-            if (yn === 'yes') operator(io, goal); else io.say(J.say('cancelled'));
-            return;
-          }
-          return answer(yn === 'yes', io);
-        }
+        if (yn) return answer(yn === 'yes', io);
         if (pending.handle && pending.handle.close) pending.handle.close(null);
         pending = null;
       } else if (pending.type === 'slot') {
@@ -264,20 +346,47 @@
       io.say('آفرین! ✅ این قدم ثبت شد' + (streak > 1 ? ' و ' + J.faDigits(streak) + ' روزه پشت‌سرهم داری کار می‌کنی 🔥' : '.') + (m && !m.done ? '\nماموریت بعدی رو فردا بهت می‌دم؛ یا همین الان بگو «ماموریت امروز».' : '\nاین مسیر رو تموم کردی! 👏'));
       return;
     }
+    const al = J.learn.alias(text);
+    if (al) text = al;
     const m = J.nlu.match(text, env());
     if (m) { failures = 0; return runIntent(m, io); }
+    const learned = J.learn.find(text);
+    if (learned) {
+      J.learn.hit(learned);
+      for (const a of learned.a) { if (J.tools.run[a.tool]) await showResult(io, await J.tools.act(a.tool, a.args), a.tool, a.args); }
+      return;
+    }
     return fallback(text, io);
   }
 
-  function greeting(io) {
-    const lines = [J.say(J.greetKind())];
-    io.say(lines[0], { noSave: true });
+  const MISSED = {
+    friend: ['چند روزه ندیدمت {u}! دلم برات تنگ شده بود 🥹', 'خوش برگشتی {u}! نبودنت حس شد.'],
+    roast: ['اوه، یادت اومد منم وجود دارم؟ {n} روزه نیومدی 😏 داشتم از بی‌کاری خودم رو آپدیت می‌کردم.', 'بالاخره! فکر کردم منو با یه اپ دیگه عوض کردی {u}.'],
+    pro: ['خوش آمدید {u}. چند روز بود که غایب بودید.'],
+  };
+  async function greeting(io, prevOpen) {
+    io.say(J.say(J.greetKind()), { noSave: true, silent: true });
+    const gap = prevOpen ? (Date.now() - prevOpen) / 86400000 : 0;
+    if (gap >= 2) {
+      const arr = MISSED[J.S.profile.tone] || MISSED.friend;
+      io.say(J.tpl(J.pick(arr)).replace('{n}', J.faDigits(Math.floor(gap))), { noSave: true, silent: true });
+    }
     const hints = [];
     const open = J.S.tasks.filter((x) => !x.done);
     if (open.length) hints.push('کارهای باز: ' + J.faDigits(open.length) + ' تا');
     const m = J.income.mission();
     if (m && !m.done && !m.doneToday) hints.push('ماموریت درآمدی امروز آماده‌ست 🎯');
-    if (hints.length) io.say(hints.join(' • '), { noSave: true });
+    if (hints.length) io.say(hints.join(' • '), { noSave: true, silent: true });
+    try {
+      const b = await J.tools.run.battery();
+      if (b.ok && b.data && b.data.battery >= 0 && b.data.battery <= 20 && !b.data.charging) {
+        const tone = J.S.profile.tone;
+        io.say(tone === 'roast' ? 'باتری ' + J.faDigits(b.data.battery) + ' درصده. من که نمی‌میرم ولی تو بدون شارژ بی‌دفاعی… شارژر رو بزن 🔌😏' : 'باتری ' + J.faDigits(b.data.battery) + ' درصد مونده؛ شارژر رو وصل کن 🔌', { noSave: true, silent: true });
+      }
+    } catch (e) { /* ignore */ }
+    if (!J.S.settings.local.ready && J.native.hasBrain() && J.S.settings.local.state === 'none' && J.S.stats.opens > 2 && J.S.stats.opens % 5 === 0 && J.S.settings.provider === 'none') {
+      io.say('راستی! اگه بگی «خودت رو باهوش‌تر کن»، خودم یه مغز آفلاین دانلود و نصب می‌کنم 🧠', { noSave: true, silent: true });
+    }
   }
 
   J.engine = { handle, greeting, answer, brief, isOperating: () => flags.operating };

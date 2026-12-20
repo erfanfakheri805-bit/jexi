@@ -43,7 +43,7 @@ public class VoskEngine {
         }
     }
 
-    private static synchronized Model loadModel(Context ctx) throws Exception {
+    static synchronized Model loadModel(Context ctx) throws Exception {
         if (cachedModel != null) return cachedModel;
         File dir = new File(ctx.getFilesDir(), ASSET_DIR);
         File ok = new File(ctx.getFilesDir(), ASSET_DIR + ".ok");

@@ -26,6 +26,7 @@
       caps.vosk = !!r.voskModel;
       caps.ttsReady = !!r.ttsReady;
       caps.ttsFa = !!r.ttsFa;
+      caps.ttsEngine = r.ttsEngine || '';
       caps.loaded = true;
       caps.info = r;
     } catch (e) { /* not on device */ }
@@ -83,7 +84,7 @@
         J.native.call('sttCancel').catch(() => {});
         finishStt({ error: 6, message: 'چیزی نشنیدم', nomatch: true });
       }, 20000);
-      J.native.call('sttStart', { engine: J.S.settings.stt || 'auto', lang: 'fa-IR', maxMs: 12000 }).catch((e) => {
+      J.native.call('sttStart', { engine: opts.engine || J.S.settings.stt || 'auto', lang: 'fa-IR', maxMs: opts.maxMs || 12000 }).catch((e) => {
         const m = String((e && e.message) || e);
         finishStt({ error: 'no_engine', message: /no_engine/.test(m) ? 'روی این گوشی هیچ موتور تشخیص گفتاری پیدا نشد. اگه بیلد با مدل آفلاین ساخته نشده، «سرویس‌های گوگل» یا یه صفحه‌کلید با تایپ صوتی لازمه.' : 'میکروفون شروع نشد.' });
       });
@@ -106,7 +107,7 @@
   }
 
   function cleanForSpeech(t) {
-    return J.stripEmoji(String(t))
+    return J.speechText(J.stripEmoji(String(t)))
       .replace(/[*_`#>]/g, ' ')
       .replace(/https?:\/\/\S+/g, ' لینک ')
       .replace(/[•·]/g, '، ')

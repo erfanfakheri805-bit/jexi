@@ -55,9 +55,11 @@
 
   let turn = null;
   let typingEl = null;
+  let mood = '';
   const io = {
     say(text, o) {
       o = o || {};
+      if (o.mood) mood = o.mood;
       addMsg('a', text, o);
       if (!o.silent) { if (turn) turn.push(text); else J.voice.speak(text); }
     },
@@ -128,7 +130,8 @@
     const speech = turn.join(' . ');
     turn = null;
     busy = false;
-    setFace('idle');
+    setFace(mood || 'idle');
+    if (mood) { const mm = mood; mood = ''; setTimeout(() => { if (!busy && !J.voice.isListening()) setFace('idle'); }, 3500); void mm; }
     if (speech) { try { await J.voice.speak(speech); } catch (e) { /* ignore */ } }
     if (handsFree && fromVoice) setTimeout(listenOnce, 500);
   }
@@ -162,7 +165,8 @@
     document.title = J.S.profile.aiName || 'جکسی';
   }
   function buildChips() {
-    const items = [['🔦 چراغ قوه', 'چراغ قوه رو روشن کن'], ['🎯 ماموریت امروز', 'ماموریت امروز'], ['📅 برنامه امروز', 'برنامه امروز'], ['🔔 اعلان‌هام', 'اعلان هام رو بخون'], ['⛅ هوا', 'هوا چطوره'], ['⏰ آلارم', 'یه آلارم بذار'], ['😄 جوک', 'یه جوک بگو'], ['❓ چی بلدی؟', 'چیکار میتونی بکنی']];
+    const items = [['🔦 چراغ قوه', 'چراغ قوه رو روشن کن'], ['🎯 ماموریت امروز', 'ماموریت امروز'], ['📅 برنامه امروز', 'برنامه امروز'], ['🔔 اعلان‌هام', 'اعلان هام رو بخون'], ['⛅ هوا', 'هوا چطوره'], ['⏰ آلارم', 'یه آلارم بذار'], ['😄 جوک', 'یه جوک بگو'], ['🧠 باهوش‌ترم کن', 'خودت رو باهوش تر کن'], ['❓ چی بلدی؟', 'چیکار میتونی بکنی']];
+    if (J.wake && J.wake.available()) items.splice(2, 0, ['🎙️ همیشه‌گوش', 'همیشه گوش به زنگ باش']);
     const c = $('chips');
     c.innerHTML = '';
     items.forEach(([label, text]) => {
@@ -302,6 +306,7 @@
       row('📲', 'خواندن اعلان‌ها', 'خلاصهٔ پیام‌های رسیده', info.notifListener === true, 'open:notifaccess') +
       row('🖐️', 'کنترل صفحه (دسترسی‌پذیری)', 'زدن دکمه‌ها، تایپ، اسکرول، برگشت و صفحهٔ اصلی', info.a11y === true, 'open:accessibility') +
       row('🔋', 'بدون محدودیت باتری', 'تا اندروید منو توی پس‌زمینه نبنده', null, 'open:battopt') +
+      (J.native.hasBrain() ? row('🎙️', 'دکمهٔ دستیار (نگه داشتن دکمهٔ پاور یا خانه)', 'جکسی رو به‌عنوان «دستیار دیجیتال» گوشی انتخاب کن تا با نگه داشتن دکمه صدا بزنیش', null, 'open:assistant') : '') +
       '<p class="note">اگه گزینه‌های بالا خاکستری یا غیرقابل‌روشن بودن: چون برنامه رو از فایل نصب کردی، اندروید اول باید «تنظیمات محدودشده» رو آزاد کنه. برو: اطلاعات برنامه ← منوی ⋮ بالا ← «اجازهٔ تنظیمات محدودشده».</p><div class="btns"><button class="btn" data-act="open:appinfo">باز کردن اطلاعات برنامه</button></div>');
     h += card('<h3>🔊 صدا و گفتار</h3>' +
       row('🗣️', 'صدای فارسی (برای حرف زدن من)', info.ttsFa ? 'آماده است' : 'روی گوشی موتور صدای فارسی نصب نیست؛ فعلاً می‌نویسم. یه موتور «تبدیل متن به گفتار فارسی» نصب و در تنظیمات صدا فعالش کن.', info.ttsFa === true, 'open:tts') +
@@ -323,13 +328,14 @@
   function renderSettings() {
     const s = J.S.settings, p = J.S.profile;
     const kind = s.provider;
-    let h = card('<h3>👤 درباره‌ی ما</h3>' +
+    let h = card('<h3>🧠 ارتقای خودکار مغز</h3><p class="note">بگو «خودت رو باهوش‌تر کن» یا همین‌جا دکمه رو بزن؛ خودم یه مغز آفلاین مناسب گوشیت رو پیدا، دانلود و فعال می‌کنم. لازم نیست چیزی بگردی.</p><div id="lcBox"><p class="note">در حال بررسی…</p></div>');
+    h += card('<h3>👤 درباره‌ی ما</h3>' +
       '<div class="field"><label>اسم تو</label><input id="stUser" value="' + esc(p.userName) + '" placeholder="مثلاً علی"></div>' +
       '<div class="field"><label>اسم من</label><input id="stAi" value="' + esc(p.aiName) + '"></div>' +
       '<div class="field"><label>لحن من</label><select id="stTone"><option value="friend"' + (p.tone === 'friend' ? ' selected' : '') + '>دوستانه و گرم</option><option value="roast"' + (p.tone === 'roast' ? ' selected' : '') + '>شوخ و تیکه‌انداز (مثل جکسی فیلم 😏)</option><option value="pro"' + (p.tone === 'pro' ? ' selected' : '') + '>رسمی و جدی</option></select></div>');
     h += card('<h3>🧠 مغز هوشمند</h3>' +
       '<p class="note">دستورهای گوشی (زنگ، پیامک، آلارم، یادآوری، برنامه‌ها، …) بدون هیچ مغز آنلاینی کار می‌کنن. برای گپ آزاد، پاسخ به هر سؤال، «حالت اپراتور» و بازنویسی متن‌ها یه مغز آنلاین لازمه.</p>' +
-      '<div class="field"><label>نوع مغز</label><select id="brKind"><option value="none"' + (kind === 'none' ? ' selected' : '') + '>بدون مغز آنلاین (فقط دستورهای گوشی)</option><option value="free"' + (kind === 'free' ? ' selected' : '') + '>رایگان بدون کلید (کند: هر ۴۸ ثانیه یک پیام، حدود ۱۰۰ پیام در روز)</option><option value="openai"' + (kind === 'openai' ? ' selected' : '') + '>سرویس با کلید (سریع و باهوش‌تر — کلیدش رایگانه)</option></select></div>' +
+      '<div class="field"><label>نوع مغز</label><select id="brKind"><option value="none"' + (kind === 'none' ? ' selected' : '') + '>بدون مغز آنلاین (فقط دستورهای گوشی)</option><option value="local"' + (kind === 'local' ? ' selected' : '') + '>مغز آفلاین روی گوشی (بعد از ارتقای خودکار)</option><option value="free"' + (kind === 'free' ? ' selected' : '') + '>رایگان بدون کلید (کند: هر ۴۸ ثانیه یک پیام، حدود ۱۰۰ پیام در روز)</option><option value="openai"' + (kind === 'openai' ? ' selected' : '') + '>سرویس با کلید (سریع و باهوش‌تر — کلیدش رایگانه)</option></select></div>' +
       '<div id="brBox" ' + (kind === 'openai' ? '' : 'hidden') + '>' +
       '<p class="note">یکی از این‌ها رو انتخاب کن، «گرفتن کلید رایگان» رو بزن، کلید رو اینجا بچسبون و «دریافت مدل‌ها» و «تست» رو بزن. سقف رایگانشون برای استفادهٔ شخصی معمولاً کافیه ولی ممکنه تغییر کنه. بعضی سرویس‌ها از بعضی کشورها بدون فیلترشکن کار نمی‌کنن.</p>' +
       '<div class="chips"><button class="tag" data-preset="gemini">Gemini</button><button class="tag" data-preset="groq">Groq</button><button class="tag" data-preset="openrouter">OpenRouter</button></div>' +
@@ -337,13 +343,17 @@
       '<div class="field"><label>کلید</label><input id="brKey" class="mono" type="password" value="' + esc(s.apiKey) + '" placeholder="کلید رو اینجا بچسبون"></div>' +
       '<div class="field"><label>مدل</label><input id="brModel" class="mono" list="brModels" value="' + esc(s.model) + '"><datalist id="brModels"></datalist></div>' +
       '<div class="btns"><button class="btn" id="brGetKey">گرفتن کلید رایگان</button><button class="btn" id="brList">دریافت مدل‌ها</button><button class="btn primary" id="brTest">تست اتصال</button></div></div>');
+    h += card('<h3>🗣️ صدای فارسی من</h3><div id="vcBox"><p class="note">در حال بررسی…</p></div>');
     h += card('<h3>🎤 صدا</h3>' +
       '<div class="row"><div class="grow"><div class="t">جواب‌ها رو با صدا بگو</div><div class="d">نیاز به موتور صدای فارسی روی گوشی</div></div>' + sw('speak', s.speak) + '</div>' +
       '<div class="row"><div class="grow"><div class="t">حالت دست‌آزاد</div><div class="d">بعد از هر جواب، دوباره گوش می‌دم تا بگی «بس کن»</div></div>' + sw('handsFree', s.handsFree) + '</div>' +
       '<div class="field"><label>موتور تشخیص گفتار</label><select id="stStt"><option value="auto"' + (s.stt === 'auto' ? ' selected' : '') + '>خودکار (اول گوشی، بعد آفلاین)</option><option value="system"' + (s.stt === 'system' ? ' selected' : '') + '>فقط تشخیص گفتار گوشی</option><option value="vosk"' + (s.stt === 'vosk' ? ' selected' : '') + '>فقط آفلاین (بدون اینترنت)</option></select></div>' +
       '<div class="field"><label>سرعت صحبت من</label><input id="stRate" type="range" min="0.7" max="1.4" step="0.05" value="' + (s.speechRate || 1) + '"></div><button class="btn small" id="stTestVoice">آزمایش صدا</button>');
+    h += card('<h3>🎙️ «هی ' + esc(p.aiName) + '» — همیشه‌گوش</h3><p class="note">با این قابلیت از هر جای گوشی می‌تونی صدام کنی. فقط روی خود گوشی و بدون اینترنت پردازش می‌شه؛ یه اعلان دائمی می‌ذاره و میکروفون باز می‌مونه، پس باتری بیشتری مصرف می‌شه. وقتی گوشی قفله فقط یه اعلان می‌بینی که با یه لمس صدام می‌زنه.</p><div id="wkBox"><p class="note">در حال بررسی…</p></div>');
+    h += card('<h3>💬 پیام‌ها</h3>' + (J.native.has('JexiMsg') ? '<div class="row"><div class="grow"><div class="t">پیام‌های تازه رو بلند بخون</div><div class="d">وقتی پیام تازه‌ای می‌رسه، اسم فرستنده و متنش رو می‌خونم (نیاز به «خواندن اعلان‌ها» و صدای فارسی). برای جواب بگو: «به سارا جواب بده …»</div></div>' + sw('msgAnnounce', s.msgAnnounce) + '</div><div class="btns"><button class="btn" id="msList">نمایش پیام‌های اخیر</button></div>' : '<p class="note">خوندن و جواب دادن خودکار به پیام‌ها تو این بیلد نیست (نسخهٔ ساده ساخته شده).</p>'));
     h += card('<h3>🛡️ امنیت</h3>' +
       '<div class="row"><div class="grow"><div class="t">قبل از تماس و پیامک ازم بپرس</div><div class="d">پیشنهاد می‌کنم همیشه روشن باشه</div></div>' + sw('confirm', s.confirm) + '</div>' +
+      '<div class="row"><div class="grow"><div class="t">اعلان صبحگاهی «برنامهٔ امروز»</div><div class="d">هر روز ساعت ۸ صبح یه اعلان می‌ده؛ بزنی برنامه، یادآوری‌ها و ماموریتت رو می‌گم</div></div>' + sw('dailyBrief', s.dailyBrief) + '</div>' +
       '<div class="row"><div class="grow"><div class="t">اعلان دائمی «گوش‌به‌زنگم»</div><div class="d">با یه لمس روی اعلان، برنامه باز می‌شه و گوش می‌دم</div></div>' + sw('persistentNotif', s.persistentNotif) + '</div>');
     const errs = J.S.errors.slice(-6).reverse();
     h += card('<h3>💾 داده‌ها</h3><p class="note">همهٔ حافظه، یادداشت‌ها و تنظیمات فقط روی همین گوشی‌ه. فقط متن گفتگوهایی که به مغز آنلاین می‌فرستی از گوشی بیرون می‌ره.</p><div class="btns"><button class="btn" id="dtExport">کپی پشتیبان</button><button class="btn" id="dtImport">بازیابی پشتیبان</button><button class="btn warn" id="dtReset">پاک کردن همه‌چیز</button></div>' +
@@ -351,6 +361,152 @@
     const v = $('v-settings');
     v.innerHTML = h;
     bindSettings(v);
+    refreshLocalCard();
+    refreshWakeCard();
+    refreshVoiceCard();
+  }
+
+  // ---- offline Persian voice card ------------------------------------------------------------------
+  async function refreshVoiceCard() {
+    const box = $('v-settings').querySelector('#vcBox');
+    if (!box) return;
+    const caps = await J.voice.refreshCaps();
+    const ks = J.S.settings.voiceKit;
+    let html;
+    if (caps.ttsFa) {
+      html = '<p class="big">✅ صدای فارسی آماده‌ست</p>' + (caps.ttsEngine ? '<p class="note">موتور: ' + esc(caps.ttsEngine) + '</p>' : '') + '<div class="btns"><button class="btn" id="vcTest">آزمایش صدا</button></div>';
+    } else if (ks.state === 'downloading') {
+      html = '<p class="big" id="vcTxt">در حال دانلود صدا…</p><div class="bar"><i id="vcFill" style="width:' + (J.voiceKit.progress.pct || 0) + '%"></i></div><div class="btns"><button class="btn" id="vcCancel">لغو</button></div>';
+    } else if (J.voiceKit.available()) {
+      html = '<p class="note">روی گوشی صدای فارسی پیدا نشد، برای همین فقط می‌نویسم. می‌تونم یه موتور صدای فارسی آفلاین (حدود ۸۵ مگ) دانلود و نصب کنم؛ فقط با وای‌فای، و اندروید موقع نصب ازت تأیید می‌گیره. بعد از نصب جکسی خودش ازش استفاده می‌کنه و لازم نیست چیزی تنظیم کنی.</p>' + (ks.state === 'failed' ? '<p class="note" style="color:var(--rose)">دفعهٔ قبل ناموفق بود؛ دوباره امتحان کن.</p>' : '') + '<div class="btns"><button class="btn primary" id="vcInstall">🔊 نصب صدای فارسی</button><button class="btn" id="vcRescan">دوباره پیدا کن</button><button class="btn" id="vcTts">تنظیمات صدای گوشی</button></div>';
+    } else {
+      html = '<p class="note">صدای فارسی روی گوشی نیست و این بیلد نصب خودکارش رو نداره. یه موتور «تبدیل متن به گفتار فارسی» نصب کن و تو تنظیمات صدای گوشی فعالش کن؛ بعد «دوباره پیدا کن» رو بزن.</p><div class="btns"><button class="btn" id="vcRescan">دوباره پیدا کن</button><button class="btn" id="vcTts">تنظیمات صدای گوشی</button></div>';
+    }
+    box.innerHTML = html;
+    const on = (id, fn) => { const e = box.querySelector(id); if (e) e.onclick = fn; };
+    on('#vcTest', () => J.voice.speak(J.tpl('سلام {u}! حالا می‌تونم باهات حرف بزنم. ساعت الان ' + J.fmtTimeFa(new Date()) + ' است.')));
+    on('#vcInstall', async () => { const r = await J.voiceKit.start({}); J.toast(r.ok ? 'دانلود صدا شروع شد 🔊' : (r.reason === 'not_found' ? 'سرور صدا در دسترس نیست (فیلترینگ؟)' : 'شروع نشد'), 4500); refreshVoiceCard(); });
+    on('#vcCancel', async () => { await J.voiceKit.cancel(); refreshVoiceCard(); });
+    on('#vcRescan', async () => { try { await J.native.call('ttsRescan'); } catch (e) { /* ignore */ } J.toast('دارم موتورهای صدا رو می‌گردم…'); await J.sleep(3500); refreshVoiceCard(); });
+    on('#vcTts', () => J.native.call('openSettings', { page: 'tts' }).catch(() => J.toast('باز نشد')));
+  }
+
+  function onVoiceKitEvent(ev) {
+    if (ev.type === 'looking') io.status('دارم صدای فارسی مناسب رو پیدا می‌کنم…');
+    else if (ev.type === 'progress') {
+      io.status('دانلود صدا: ' + fa(ev.pct) + '٪');
+      const f = document.getElementById('vcFill'); if (f) f.style.width = ev.pct + '%';
+      const t = document.getElementById('vcTxt'); if (t) t.textContent = 'دانلود صدا: ' + fa(ev.pct) + '٪';
+    } else if (ev.type === 'downloaded') { io.status(''); io.say('صدا دانلود شد! الان اندروید ازت تأیید نصب می‌گیره؛ «نصب» رو بزن 🔊'); }
+    else if (ev.type === 'installing') { io.status(''); }
+    else if (ev.type === 'need_permission') {
+      io.say('اندروید اجازهٔ نصب برنامه از جکسی رو نداده. صفحهٔ اجازه رو باز می‌کنم؛ روشنش کن و برگرد، بعد دکمهٔ «نصب» رو بزن.');
+      J.voiceKit.allowInstall();
+      io.choices({ prompt: '', items: [{ label: '📲 نصب صدا', run: async () => { await J.voiceKit.install(); } }] });
+    } else if (ev.type === 'failed') { io.status(''); io.say('⚠️ ' + ev.message, { ok: false }); }
+    else if (ev.type === 'ready') {
+      io.status('');
+      io.say('صدای فارسی آماده شد 🎉 از این به بعد باهات حرف می‌زنم.', { mood: 'happy', silent: true });
+      J.voice.speak(J.tpl('سلام {u}! حالا می‌تونم باهات حرف بزنم.'));
+      if ($('v-settings').classList.contains('on')) refreshVoiceCard();
+    } else if (ev.type === 'not_ready') {
+      io.say('نصب انجام شد ولی صدا هنوز فعال نشده. اگه نصب رو تأیید نکردی بزن؛ وگرنه از تنظیمات صدای گوشی، موتور «Next-gen Kaldi / Sherpa» رو انتخاب کن و بعد «دوباره پیدا کن» رو بزن.');
+      io.choices({ prompt: '', items: [{ label: '⚙️ تنظیمات صدای گوشی', run: async () => { await J.native.call('openSettings', { page: 'tts' }); } }] });
+    }
+  }
+
+  // ---- "Hey Jexi" card ----------------------------------------------------------------------------------
+  async function refreshWakeCard() {
+    const box = $('v-settings').querySelector('#wkBox');
+    if (!box) return;
+    if (!J.wake.available()) { box.innerHTML = '<p class="note">این بیلد «هی ' + esc(J.S.profile.aiName) + '» نداره (نسخهٔ ساده‌تر ساخته شده). می‌تونی از «دکمهٔ دستیار» یا اعلان دائمی استفاده کنی.</p>'; return; }
+    const st = await J.wake.status();
+    const row = (t, ok, hint) => '<div class="row"><div class="grow"><div class="t">' + t + '</div>' + (hint ? '<div class="d">' + hint + '</div>' : '') + '</div><span class="badge ' + (ok ? 'ok' : 'mid') + '">' + (ok ? 'آماده' : 'لازم') + '</span></div>';
+    let html = row('مدل تشخیص گفتار آفلاین', !!st.model, st.model ? '' : 'تو این بیلد نیست؛ «هی ' + esc(J.S.profile.aiName) + '» کار نمی‌کنه') +
+      row('نمایش روی سایر برنامه‌ها', !!st.overlay, 'تا وقتی تو برنامهٔ دیگه‌ای هستی هم بیام جلو') +
+      '<div class="row"><div class="grow"><div class="t">وضعیت</div><div class="d">' + (st.running ? 'در حال گوش دادن ✅' : (J.S.settings.wake.on ? 'روشنه ولی الان اجرا نمی‌شه' : 'خاموش')) + (st.error ? ' · ' + esc(String(st.error).slice(0, 70)) : '') + (st.heard ? '<br>آخرین چیزی که شنیدم: «' + esc(st.heard) + '»' : '') + '</div></div></div>' +
+      '<div class="btns">' + (J.S.settings.wake.on ? '<button class="btn warn" id="wkOff">خاموش کن</button>' : '<button class="btn primary" id="wkOn">روشن کن</button>') + '<button class="btn" id="wkEnroll">آموزش صدای من</button>' + (st.overlay ? '' : '<button class="btn" id="wkOverlay">اجازهٔ نمایش روی برنامه‌ها</button>') + '<button class="btn" id="wkBatt">بدون محدودیت باتری</button></div>';
+    box.innerHTML = html;
+    const on = (id, fn) => { const e = box.querySelector(id); if (e) e.onclick = fn; };
+    on('#wkOn', async () => { const r = await J.wake.start(); J.toast(r.ok ? 'روشن شد 🎙️' : (r.reason === 'no_model' ? 'مدل آفلاین تو این بیلد نیست' : r.reason === 'no_permission' ? 'اجازهٔ میکروفون لازمه' : 'روشن نشد'), 4000); setTimeout(refreshWakeCard, 800); });
+    on('#wkOff', async () => { await J.wake.stop(); refreshWakeCard(); });
+    on('#wkEnroll', () => modalEnroll());
+    on('#wkOverlay', () => J.wake.openOverlay());
+    on('#wkBatt', () => J.native.call('openSettings', { page: 'battopt' }).catch(() => J.toast('باز نشد')));
+  }
+
+  function modalEnroll() {
+    const ai = J.S.profile.aiName || 'جکسی';
+    openModal('<h2>آموزش صدای من</h2><p class="note">سه بار، با صدای معمولی و از فاصلهٔ همیشگی بگو «هی ' + esc(ai) + '». هر بار اول دکمهٔ «گوش بده» رو بزن و بعد بگو. اینطوری یاد می‌گیرم تشخیص گفتار آفلاین صدای تو رو چطور می‌نویسه.</p><div id="enList" class="note"></div><div class="btns"><button class="btn primary" id="enGo">🎤 گوش بده</button><button class="btn" id="enDone">تموم شد</button></div>', (sh) => {
+      const list = sh.querySelector('#enList');
+      let n = 0;
+      sh.querySelector('#enDone').onclick = async () => { closeModal(); try { await J.wake.configure(); } catch (e) { /* ignore */ } J.toast('ذخیره شد ✅'); };
+      sh.querySelector('#enGo').onclick = async () => {
+        const b = sh.querySelector('#enGo');
+        b.disabled = true; b.textContent = 'بگو «هی ' + ai + '»…';
+        const r = await J.wake.enrollOnce();
+        b.disabled = false; b.textContent = '🎤 گوش بده';
+        n++;
+        list.innerHTML += '<div>' + fa(n) + '. ' + (r.ok ? 'شنیدم: «' + esc(r.text) + '» ✅' : esc(r.message || 'چیزی نشنیدم')) + '</div>';
+      };
+    });
+  }
+
+  async function msgConfigure() {
+    if (!J.native.has('JexiMsg')) return;
+    try { await J.native.callPlug('JexiMsg', 'configure', { announce: !!J.S.settings.msgAnnounce, prefix: 'پیام جدید از' }); } catch (e) { J.logErr('msg.configure', e); }
+  }
+
+  async function wakeAck() {
+    const t = J.say('ack');
+    addMsg('a', t, { noSave: true });
+    try { await J.voice.speak(t); } catch (e) { /* ignore */ }
+  }
+
+  async function refreshLocalCard() {
+    const box = $('v-settings').querySelector('#lcBox');
+    if (!box) return;
+    const info = await J.local.info();
+    const ls = J.S.settings.local;
+    let html = '';
+    if (!info.supported) {
+      html = '<p class="note">این بیلد مغز آفلاین نداره (نسخهٔ ساده ساخته شده) یا اندروید گوشی قدیمیه. می‌تونی پایین‌تر یه کلید رایگان وصل کنی.</p>';
+    } else if (ls.ready && ls.state === 'ready') {
+      const m = J.local.models[ls.model];
+      html = '<p class="big">✅ فعاله: ' + esc(m.title) + ' · ' + esc(m.params) + '</p><p class="note">رم گوشی ' + fa(Math.round((info.ramMB || 0) / 1024)) + ' گیگ · جای خالی ' + fa(Math.round((info.freeMB || 0) / 1024)) + ' گیگ</p><div class="btns"><button class="btn" id="lcTest">آزمایش</button><button class="btn warn" id="lcRemove">حذف مغز آفلاین</button></div>';
+    } else if (ls.state === 'downloading') {
+      html = '<p class="big" id="lcTxt">در حال دانلود…</p><div class="bar"><i id="lcFill" style="width:' + (J.local.progress.pct || 0) + '%"></i></div><div class="btns"><button class="btn" id="lcCancel">لغو</button></div>';
+    } else {
+      const rec = J.local.recommend(info);
+      html = '<p class="big">پیشنهاد برای گوشی تو: «' + esc(rec.title) + '» (' + esc(rec.params) + '، حدود ' + J.local.sizeText(rec.mb) + ')</p><p class="note">رم ' + fa(Math.round((info.ramMB || 0) / 1024)) + ' گیگ · جای خالی ' + fa(Math.round((info.freeMB || 0) / 1024)) + ' گیگ. فقط یک‌بار و با وای‌فای دانلود می‌شه. مدل‌های بزرگ آنلاین هوشمندترن؛ این یکی رایگان، خصوصی و بدون اینترنته.</p>' + (ls.state === 'failed' ? '<p class="note" style="color:var(--rose)">دفعهٔ قبل ناموفق بود؛ دوباره امتحان کن.</p>' : '') + '<div class="btns"><button class="btn primary" id="lcStart">🚀 خودت رو باهوش کن</button><button class="btn" id="lcMobile">با دیتای همراه</button></div>';
+    }
+    box.innerHTML = html;
+    const on = (id, fn) => { const e = box.querySelector(id); if (e) e.onclick = fn; };
+    on('#lcStart', async () => { const rec = J.local.recommend(info); const r = await J.local.start({ model: rec.key }); J.toast(r.ok ? 'دانلود شروع شد 🚀' : (r.reason === 'space' ? 'جای خالی کافی نیست' : 'شروع نشد')); refreshLocalCard(); });
+    on('#lcMobile', async () => { const rec = J.local.recommend(info); const r = await J.local.start({ model: rec.key, mobile: true }); J.toast(r.ok ? 'دانلود با دیتای همراه شروع شد' : 'شروع نشد'); refreshLocalCard(); });
+    on('#lcCancel', async () => { await J.local.cancel(); refreshLocalCard(); });
+    on('#lcRemove', async () => { await J.local.remove(); refreshLocalCard(); J.toast('مغز آفلاین حذف شد'); });
+    on('#lcTest', async () => { J.toast('دارم فکر می‌کنم…'); try { const out = await J.brain.ask('سلام! خودت رو در یک جمله معرفی کن'); J.toast((out.say || '—').slice(0, 140), 7000); } catch (e) { J.toast(J.brain.explain(e), 7000); } });
+  }
+
+  function onLocalEvent(ev) {
+    if (ev.type === 'progress') {
+      const txt = ev.state === 'paused_wifi' ? 'منتظر وای‌فای هستم…' : ev.state === 'paused_net' ? 'منتظر اینترنت هستم…' : 'دانلود مغز: ' + fa(ev.pct) + '٪';
+      io.status(txt);
+      const f = document.getElementById('lcFill'); if (f) f.style.width = ev.pct + '%';
+      const t = document.getElementById('lcTxt'); if (t) t.textContent = txt;
+    } else if (ev.type === 'loading') {
+      io.status('دارم مغز جدیدم رو بالا می‌آرم… (تا یک دقیقه)');
+    } else if (ev.type === 'ready') {
+      io.status('');
+      io.say('مغز آفلاینم آماده شد 🧠✨ حالا هر چی بخوای بپرس؛ بدون اینترنت هم جواب می‌دم. (از مدل‌های بزرگ آنلاین ضعیف‌ترم، ولی رایگان و خصوصی‌ام. هر دستوری رو هم که یه بار حل کنم یاد می‌گیرم.)', { mood: 'happy' });
+      if (!$('v-settings').classList.contains('on')) return; renderSettings();
+    } else if (ev.type === 'failed') {
+      io.status('');
+      io.say('⚠️ ' + ev.message, { ok: false });
+    } else if (ev.type === 'retry') {
+      io.status('سرور اول جواب نداد؛ سرور دوم رو امتحان می‌کنم…');
+    } else if (ev.type === 'cancelled' || ev.type === 'removed') { io.status(''); }
   }
 
   function bindSettings(v) {
@@ -365,6 +521,7 @@
     on('#brModel', 'change', (e) => { s.model = e.target.value.trim(); J.save(); });
     on('#stStt', 'change', (e) => { s.stt = e.target.value; J.save(); });
     on('#stRate', 'change', (e) => { s.speechRate = parseFloat(e.target.value) || 1; J.save(); });
+    on('#msList', 'click', () => { showView('chat'); send('پیام های جدید رو بخون'); });
     on('#stTestVoice', 'click', () => J.voice.speak(J.tpl('سلام {u}! من {ai} هستم و صدام همینه.')));
     v.querySelectorAll('[data-sw]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.sw;
@@ -372,6 +529,8 @@
       b.classList.toggle('on', s[k]);
       J.save();
       if (k === 'persistentNotif') setPersistent(s[k]);
+      if (k === 'dailyBrief') setDailyBrief(s[k]);
+      if (k === 'msgAnnounce') msgConfigure();
     }));
     v.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
       const pr = PRESETS[b.dataset.preset];
@@ -443,11 +602,20 @@
           };
         });
       } else {
-        openModal('<h2>مغز هوشمند 🧠</h2><p class="note">دستورهای گوشی همین الان بدون هیچ سرویسی کار می‌کنن. برای گپ آزاد و پاسخ به هر سؤال، یه مغز آنلاین لازمه. صادقانه بگم: مغز سریع و واقعاً هوشمند رایگان و بدون کلید وجود نداره؛ ولی گرفتن کلید رایگان فقط چند دقیقه طول می‌کشه و یه بار انجام می‌شه.</p><div class="btns"><button class="btn primary" id="obKey">وارد کردن کلید (پیشنهادی)</button><button class="btn" id="obFree">رایگان بی‌کلید (کند)</button><button class="btn" id="obNone">فعلاً نه</button></div>', (sh) => {
-          const fin = (provider, go) => { J.S.settings.provider = provider; J.S.profile.onboarded = true; J.save(); closeModal(); J.engine.greeting(io); if (go) showView('settings'); };
-          sh.querySelector('#obKey').onclick = () => fin('openai', true);
-          sh.querySelector('#obFree').onclick = () => fin('free', false);
-          sh.querySelector('#obNone').onclick = () => fin('none', false);
+        const canLocal = J.native.hasBrain();
+        openModal('<h2>مغز هوشمند 🧠</h2><p class="note">دستورهای گوشی همین الان بدون هیچ سرویسی کار می‌کنن. برای گپ آزاد و پاسخ به هر سؤال، یه مغز لازمه. صادقانه: بدون سرور، مغز آفلاین کوچیک‌تر و ضعیف‌تر از مدل‌های بزرگ آنلاینه ولی رایگانه و خصوصی.</p><div class="btns" style="flex-direction:column;align-items:stretch">' +
+          (canLocal ? '<button class="btn primary" id="obLocal">🚀 خودت رو باهوش کن (خودکار، فقط وای‌فای)</button>' : '') +
+          '<button class="btn" id="obKey">وارد کردن کلید رایگان (سریع و باهوش‌تر)</button><button class="btn" id="obFree">رایگان بی‌کلید (کند)</button><button class="btn" id="obNone">فعلاً نه</button></div>', (sh) => {
+          const fin = (provider, go, upgrade) => {
+            J.S.settings.provider = provider; J.S.profile.onboarded = true; J.save(); closeModal();
+            J.engine.greeting(io, 0);
+            if (upgrade) J.engine.handle('خودت رو باهوش تر کن', io);
+            if (go) showView('settings');
+          };
+          const lb = sh.querySelector('#obLocal'); if (lb) lb.onclick = async () => { const info = await J.local.info(); const rec = J.local.recommend(info); closeModal(); J.S.profile.onboarded = true; J.save(); J.engine.greeting(io, 0); if (rec) { const r = await J.local.start({ model: rec.key }); io.say(r.ok ? 'شروع کردم به دانلود مغز «' + rec.title + '» (' + J.local.sizeText(rec.mb) + '، فقط با وای‌فای). وقتی تموم شد خودم فعالش می‌کنم 🧠' : 'نتونستم دانلود رو شروع کنم؛ بعداً بگو «خودت رو باهوش تر کن».'); } };
+          sh.querySelector('#obKey').onclick = () => fin('openai', true, false);
+          sh.querySelector('#obFree').onclick = () => fin('free', false, false);
+          sh.querySelector('#obNone').onclick = () => fin('none', false, false);
         });
       }
     };
@@ -485,6 +653,8 @@
     window.addEventListener('unhandledrejection', (ev) => J.logErr('promise', ev.reason));
     J.S.stats.opens++;
     if (!J.S.stats.firstOpen) J.S.stats.firstOpen = Date.now();
+    const prevOpen = J.S.stats.lastOpen;
+    J.S.stats.lastOpen = Date.now();
     J.save();
     applyNames();
     buildChips();
@@ -509,14 +679,66 @@
       if (L && L.addListener) L.addListener('localNotificationActionPerformed', (ev) => {
         const x = ev && ev.notification && ev.notification.extra;
         if (x && x.type === 'talk') setTimeout(() => { handsFree = !!J.S.settings.handsFree; listenOnce(); }, 600);
+        if (x && x.type === 'brief') setTimeout(() => { showView('chat'); J.engine.brief(io); }, 600);
       });
     } catch (e) { J.logErr('ln.listener', e); }
 
+    J.local.onEvent = onLocalEvent;
+    J.local.resume();
+    J.voiceKit.onEvent = onVoiceKitEvent;
+    J.voiceKit.resume();
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) { J.wake.pause(true); checkLaunch(); J.voiceKit.afterInstall(); }
+      else { J.wake.pause(false); }
+    });
+    window.addEventListener('focus', checkLaunch);
+    msgConfigure();
+    if (J.S.settings.wake.on && J.wake.available()) {
+      (async () => {
+        const st = await J.wake.status();
+        if (!st.running) await J.wake.start();
+        else await J.wake.configure();
+        J.wake.pause(true);
+      })().catch((e) => J.logErr('wake.boot', e));
+    }
+
     if (!J.S.profile.onboarded) onboarding();
     else {
-      J.engine.greeting(io);
+      J.engine.greeting(io, prevOpen);
       if (J.S.settings.persistentNotif) setPersistent(true);
+      if (J.S.settings.dailyBrief) setDailyBrief(true);
+      checkLaunch();
     }
+  }
+
+  // the assistant button (power / home long-press) or "Hey Jexi" asks us to start listening
+  async function checkLaunch() {
+    if (!J.native.available()) return;
+    try {
+      const r = await J.native.call('consumeLaunch');
+      if (r && r.action === 'listen') {
+        showView('chat');
+        await wakeAck();
+        handsFree = !!J.S.settings.handsFree;
+        listenOnce();
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // morning brief notification
+  async function setDailyBrief(on) {
+    const LN = J.native.ln();
+    if (!LN) return;
+    try {
+      if (on) {
+        let p = await LN.checkPermissions();
+        if (p.display !== 'granted') p = await LN.requestPermissions();
+        if (p.display !== 'granted') { J.S.settings.dailyBrief = false; J.save(); J.toast('اجازهٔ اعلان لازمه'); return; }
+        await LN.schedule({ notifications: [{ id: 8, title: J.S.profile.aiName || 'جکسی', body: J.tpl('صبح بخیر {u}! برنامهٔ امروزت آماده‌ست؛ بزن تا بگم 🎯'), schedule: { on: { hour: J.S.settings.briefHour || 8, minute: 0 }, allowWhileIdle: true }, smallIcon: 'ic_stat_jexi', extra: { type: 'brief' } }] });
+      } else {
+        await LN.cancel({ notifications: [{ id: 8 }] });
+      }
+    } catch (e) { J.logErr('dailyBrief', e); }
   }
 
   window.J.ui = { showView, send, addMsg, io, onAct };

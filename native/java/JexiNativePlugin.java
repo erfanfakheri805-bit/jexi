@@ -9,6 +9,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
@@ -73,6 +74,7 @@ public class JexiNativePlugin extends Plugin {
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
     private volatile boolean ttsFa = false;
+    private volatile String ttsEngine = "";
     private boolean torchOn = false;
 
     @Override
@@ -140,6 +142,7 @@ public class JexiNativePlugin extends Plugin {
             r.put("sttSystem", SpeechRecognizer.isRecognitionAvailable(c));
             r.put("ttsReady", ttsReady);
             r.put("ttsFa", ttsFa);
+            r.put("ttsEngine", ttsEngine);
             r.put("a11y", JexiAccessibilityService.instance != null);
             r.put("notifListener", JexiNotificationListener.instance != null);
             r.put("torch", torchOn);
@@ -384,6 +387,7 @@ public class JexiNativePlugin extends Plugin {
         else if ("dnd".equals(p)) i = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
         else if ("tts".equals(p)) i = new Intent("com.android.settings.TTS_SETTINGS");
         else if ("language".equals(p)) i = new Intent(Settings.ACTION_LOCALE_SETTINGS);
+        else if ("assistant".equals(p)) i = new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS);
         else if ("appinfo".equals(p))
             i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx().getPackageName(), null));
         else i = new Intent(Settings.ACTION_SETTINGS);
@@ -683,53 +687,173 @@ public class JexiNativePlugin extends Plugin {
 
     // ------------------------------------------------------------------ text to speech
 
+    private SharedPreferences sp() {
+        return ctx().getSharedPreferences("jexi_prefs", Context.MODE_PRIVATE);
+    }
+
     private void initTts() {
+        String pref = sp().getString("tts_engine", "");
+        createTts(pref.length() > 0 ? pref : null, true);
+    }
+
+    /** Starts a TextToSpeech instance (default engine when enginePkg is null). */
+    private void createTts(final String enginePkg, final boolean allowProbe) {
         try {
-            tts = new TextToSpeech(ctx().getApplicationContext(), new TextToSpeech.OnInitListener() {
+            final TextToSpeech[] holder = new TextToSpeech[1];
+            TextToSpeech.OnInitListener l = new TextToSpeech.OnInitListener() {
                 @Override
-                public void onInit(int status) {
-                    if (status != TextToSpeech.SUCCESS || tts == null) {
-                        ttsReady = false;
-                        return;
-                    }
-                    ttsReady = true;
-                    try {
-                        int r = tts.isLanguageAvailable(new Locale("fa", "IR"));
-                        if (r < TextToSpeech.LANG_AVAILABLE) r = tts.isLanguageAvailable(new Locale("fa"));
-                        ttsFa = r >= TextToSpeech.LANG_AVAILABLE;
-                    } catch (Throwable t) {
-                        ttsFa = false;
-                    }
-                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                public void onInit(final int status) {
+                    mainHandler.post(new Runnable() {
                         @Override
-                        public void onStart(String utteranceId) {
-                            JSObject o = new JSObject();
-                            o.put("id", utteranceId);
-                            notifyListeners("ttsStart", o);
-                        }
-
-                        @Override
-                        public void onDone(String utteranceId) {
-                            if (utteranceId != null && utteranceId.endsWith("_last")) {
-                                JSObject o = new JSObject();
-                                o.put("id", utteranceId);
-                                notifyListeners("ttsDone", o);
-                            }
-                        }
-
-                        @Override
-                        public void onError(String utteranceId) {
-                            JSObject o = new JSObject();
-                            o.put("id", utteranceId);
-                            o.put("error", true);
-                            notifyListeners("ttsDone", o);
+                        public void run() {
+                            onTtsInit(holder[0], status, enginePkg, allowProbe);
                         }
                     });
                 }
-            });
+            };
+            if (enginePkg == null) {
+                holder[0] = new TextToSpeech(ctx().getApplicationContext(), l);
+            } else {
+                holder[0] = new TextToSpeech(ctx().getApplicationContext(), l, enginePkg);
+            }
         } catch (Throwable t) {
             ttsReady = false;
         }
+    }
+
+    private boolean checkFa(TextToSpeech t) {
+        try {
+            int r = t.isLanguageAvailable(new Locale("fa", "IR"));
+            if (r < TextToSpeech.LANG_AVAILABLE) r = t.isLanguageAvailable(new Locale("fa"));
+            return r >= TextToSpeech.LANG_AVAILABLE;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private void adoptTts(TextToSpeech t, String pkg, boolean fa) {
+        tts = t;
+        ttsEngine = pkg == null ? "" : pkg;
+        ttsReady = true;
+        ttsFa = fa;
+        try {
+            t.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {
+                    JSObject o = new JSObject();
+                    o.put("id", utteranceId);
+                    notifyListeners("ttsStart", o);
+                }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    if (utteranceId != null && utteranceId.endsWith("_last")) {
+                        JSObject o = new JSObject();
+                        o.put("id", utteranceId);
+                        notifyListeners("ttsDone", o);
+                    }
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    JSObject o = new JSObject();
+                    o.put("id", utteranceId);
+                    o.put("error", true);
+                    notifyListeners("ttsDone", o);
+                }
+            });
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private void onTtsInit(TextToSpeech t, int status, String enginePkg, boolean allowProbe) {
+        if (t == null) return;
+        if (status != TextToSpeech.SUCCESS) {
+            try {
+                t.shutdown();
+            } catch (Throwable ignore) {
+            }
+            if (enginePkg != null) {
+                // the saved engine disappeared: go back to the phone's default engine
+                sp().edit().remove("tts_engine").apply();
+                createTts(null, allowProbe);
+            }
+            return;
+        }
+        boolean fa = checkFa(t);
+        adoptTts(t, enginePkg, fa);
+        if (!fa && allowProbe) probeEngines(t);
+    }
+
+    /** The default engine has no Persian voice: look for any installed engine that has one. */
+    private void probeEngines(TextToSpeech cur) {
+        List<String> pkgs = new ArrayList<String>();
+        try {
+            for (TextToSpeech.EngineInfo e : cur.getEngines()) {
+                if (e.name != null && !e.name.equals(ttsEngine)) pkgs.add(e.name);
+            }
+        } catch (Throwable ignore) {
+        }
+        probeNext(pkgs, 0);
+    }
+
+    private void probeNext(final List<String> pkgs, final int idx) {
+        if (idx >= pkgs.size()) return;
+        final String pkg = pkgs.get(idx);
+        try {
+            final TextToSpeech[] h = new TextToSpeech[1];
+            TextToSpeech.OnInitListener l = new TextToSpeech.OnInitListener() {
+                @Override
+                public void onInit(final int status) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            TextToSpeech t = h[0];
+                            boolean ok = t != null && status == TextToSpeech.SUCCESS && checkFa(t);
+                            if (ok) {
+                                TextToSpeech old = tts;
+                                adoptTts(t, pkg, true);
+                                sp().edit().putString("tts_engine", pkg).apply();
+                                try {
+                                    if (old != null) old.shutdown();
+                                } catch (Throwable ignore) {
+                                }
+                            } else {
+                                try {
+                                    if (t != null) t.shutdown();
+                                } catch (Throwable ignore) {
+                                }
+                                probeNext(pkgs, idx + 1);
+                            }
+                        }
+                    });
+                }
+            };
+            h[0] = new TextToSpeech(ctx().getApplicationContext(), l, pkg);
+        } catch (Throwable t) {
+            probeNext(pkgs, idx + 1);
+        }
+    }
+
+    @PluginMethod
+    public void ttsRescan(PluginCall call) {
+        try {
+            sp().edit().remove("tts_engine").apply();
+            if (tts != null) tts.shutdown();
+        } catch (Throwable ignore) {
+        }
+        ttsReady = false;
+        ttsFa = false;
+        ttsEngine = "";
+        initTts();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void consumeLaunch(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("action", LaunchFlag.take());
+        call.resolve(o);
     }
 
     private List<String> chunk(String text, int max) {
@@ -757,6 +881,7 @@ public class JexiNativePlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("ready", ttsReady);
         r.put("fa", ttsFa);
+        r.put("engine", ttsEngine);
         call.resolve(r);
     }
 

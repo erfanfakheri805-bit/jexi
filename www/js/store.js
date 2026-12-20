@@ -9,12 +9,15 @@
     settings: {
       stt: 'auto', speak: true, handsFree: false, confirm: true,
       provider: 'none', baseUrl: '', apiKey: '', model: '', persistentNotif: false,
-      speechRate: 1.0,
+      speechRate: 1.0, dailyBrief: false, briefHour: 8,
+      local: { model: 'q06', state: 'none', ready: false, urlIdx: 0, mobile: false },
+      wake: { on: false, variants: [] }, msgAnnounce: false,
+      voiceKit: { state: 'none', version: '' },
     },
-    facts: [], history: [], notes: [], tasks: [], reminders: [],
+    facts: [], history: [], notes: [], tasks: [], reminders: [], aliases: [], learned: [],
     income: { profile: { skills: [], hours: 2, laptop: false, goal: 0 }, progress: {}, log: [], streak: { last: '', count: 0 }, chosen: '', doneToday: '' },
     errors: [],
-    stats: { opens: 0, firstOpen: 0 },
+    stats: { opens: 0, firstOpen: 0, lastOpen: 0 },
   };
 
   function merge(base, extra) {
@@ -76,6 +79,18 @@
       return null;
     },
     ln() { return plugins().LocalNotifications || null; },
+    has(name) { return !!plugins()[name]; },
+    async callPlug(name, method, args) {
+      const pl = plugins()[name];
+      if (!pl) throw new Error(name + '_unavailable');
+      return await pl[method](args || {});
+    },
+    hasBrain() { return !!plugins().JexiBrain; },
+    async callBrain(method, args) {
+      const pl = plugins().JexiBrain;
+      if (!pl) throw new Error('brain_unavailable');
+      return await pl[method](args || {});
+    },
   };
 
   // ---- http (native, no CORS) ---------------------------------------------------

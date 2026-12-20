@@ -429,6 +429,45 @@
 
   rule('help', (c) => (/(چیکار میتونی|چه کارهایی|قابلیت|کمک|راهنما|چی بلدی|چه کاری از دستت)/.test(c.n) && c.n.split(' ').length <= 6 ? {} : null));
 
+  rule('upgrade', (c) => {
+    const t = c.n;
+    if (/(خودت|خودتو|مغزت|مغزتو|هوشت|هوشتو|مغز)/.test(t) && /(باهوش ?تر|هوشمند ?تر|قوی ?تر|ارتقا|اپگرید|اپدیت|تقویت|بهتر کن|هوشمند کن|باهوش کن)/.test(t)) return { op: 'start' };
+    if (/^(باهوش ?تر شو|هوشمند ?تر شو|ارتقا بده|اپگرید کن|ارتقا)$/.test(t)) return { op: 'start' };
+    if (/(وضعیت مغز|مغزت چطوره|مغز افلاین|مغز انلاین)/.test(t)) return { op: 'status' };
+    return null;
+  });
+
+  rule('teach', (c) => {
+    const m = c.n.match(/^(?:وقتی|هر ?وقت|اگه|اگر) (?:من )?(?:گفتم|میگم|می گم|بگم|بگویم) (.+?) (?:یعنی|معنیش) (.+)$/);
+    return m ? { phrase: m[1].trim(), cmd: m[2].trim() } : null;
+  });
+
+  rule('wrong', (c) => (/^(اشتباه بود|اشتباه|غلط بود|نه این نبود|نه اینو نخواستم|اینو یاد نگیر|یادش رو پاک کن|فراموشش کن)$/.test(c.n) ? {} : null));
+
+  rule('reply', (c) => {
+    let m = c.n.match(/^(?:به )?(?:پیام )?(.+?) جواب بده(?: که| و بگو| بگو)? (.+)$/);
+    if (!m) m = c.n.match(/^جواب (.+?) (?:رو )?(?:بده|بنویس|بگو)(?: که)? (.+)$/);
+    if (!m) m = c.n.match(/^در جواب (.+?) (?:بنویس|بگو)(?: که)? (.+)$/);
+    if (!m) return null;
+    const to = m[1].replace(/^(پیام|پیامک)\s+/, '').trim();
+    if (!to || to.split(' ').length > 3) return null;
+    return { to, text: m[2].trim() };
+  });
+
+  rule('wake', (c) => {
+    const t = c.n;
+    if (/(گوش نده|دیگه گوش نکن|گوش به زنگ نباش|همیشه گوش نکن|بیدارباش (?:رو )?(?:خاموش|غیر ?فعال)|هی [ا-ی]+ (?:رو )?(?:خاموش|غیر ?فعال))/.test(t)) return { on: false };
+    if (/(همیشه گوش|گوش به زنگ باش|همیشه بیدار باش|بیدارباش (?:رو )?(?:روشن|فعال)|هی [ا-ی]+ (?:رو )?(?:روشن|فعال))/.test(t)) return { on: true };
+    return null;
+  });
+
+  rule('voiceinstall', (c) => {
+    const t = c.n;
+    if (/(صدای فارسی|صدای افلاین|صدات|با صدا حرف)/.test(t) && /(نصب|درست کن|فعال کن|اضافه کن|بذار|بزار|ست کن)/.test(t)) return {};
+    if (/چرا (?:حرف نمی ?زنی|صدا نداری|ساکتی|صدات در نمیاد|صدات نمیاد)/.test(t)) return {};
+    return null;
+  });
+
   rule('operate', (c) => {
     const m = c.n.match(/^(?:اپراتور|خودت انجام بده|برام انجام بده|روی گوشی انجام بده|خودت برام انجام بده)\s*(?:که)?\s*(.+)$/);
     return m ? { goal: m[1].trim() } : null;
@@ -463,6 +502,12 @@
     return null;
   });
 
+  // these must be checked before everything else ("وقتی گفتم ... یعنی ماموریت" is a teaching sentence, not a mission request)
+  const FIRST = ['talk_crisis', 'stop', 'teach', 'upgrade', 'wrong', 'reply', 'wake', 'voiceinstall'];
+  const firstRules = FIRST.map((id) => RULES.find((r) => r.id === id)).filter(Boolean);
+  const otherRules = RULES.filter((r) => FIRST.indexOf(r.id) < 0);
+  RULES.splice(0, RULES.length, ...firstRules, ...otherRules);
+
   // ------------------------------------------------------------------ public api
   function match(text, env) {
     env = env || {};
@@ -481,7 +526,7 @@
         res = null;
       }
       if (res) {
-        for (const k of ['text', 'name', 'q', 'to', 'app']) {
+        for (const k of ['text', 'name', 'q', 'to', 'app', 'phrase', 'cmd', 'goal']) {
           if (typeof res[k] === 'string' && res[k]) res[k] = J.restore(toks, res[k]);
         }
         return { intent: r.id, args: res, text: n };

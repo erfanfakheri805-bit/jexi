@@ -16,6 +16,7 @@
 
   function kind() {
     const s = S();
+    if (s.provider === 'local' && s.local && s.local.ready) return 'local';
     if (s.provider === 'openai' && s.apiKey && s.baseUrl && s.model) return 'openai';
     if (s.provider === 'free') return 'free';
     return 'none';
@@ -49,6 +50,7 @@
   function explain(e) {
     const m = String((e && e.message) || e);
     const st = e && e.status;
+    if (/generate_failed|not_loaded|local_not_ready|generate_timeout|load_failed/.test(m)) return 'مغز آفلاینم الان جواب نداد (' + m.slice(0, 80) + '). اگه تکرار شد، از تنظیمات مدل سبک‌تر رو بذار یا دوباره ارتقا بده.';
     if (st === 401 || st === 403) return 'کلید یا دسترسی اشتباهه (' + m.slice(0, 80) + ').';
     if (st === 404) return 'آدرس سرویس یا اسم مدل اشتباهه.';
     if (st === 429 || st === 402) return 'سقف استفادهٔ رایگان پر شده؛ کمی بعد دوباره امتحان کن.';
@@ -97,8 +99,68 @@
     } catch (e) { return r.text; }
   }
 
+  // ---- offline brain on the phone (Qwen3 via LiteRT-LM) ---------------------------------------
+  function cleanLocal(raw) {
+    let t = String(raw || '');
+    t = t.replace(/<think>[\s\S]*?<\/think>/g, '');
+    const i = t.indexOf('<think>');
+    if (i >= 0) t = t.slice(0, i);
+    return t.replace(/<\|im_end\|>|<\|im_start\|>/g, '').trim();
+  }
+  function localSystem(small) {
+    const ai = J.S.profile.aiName || 'جکسی';
+    const u = J.S.profile.userName || 'رفیق';
+    const tone = J.S.profile.tone;
+    const toneLine = tone === 'roast' ? ' کمی شوخ و تیکه‌انداز ولی مهربون باش.' : tone === 'pro' ? ' رسمی و مؤدب باش.' : ' گرم و صمیمی باش.';
+    const facts = J.S.facts.slice(small ? -3 : -6).map((f) => f.text);
+    return 'تو «' + ai + '» هستی، دستیار و رفیق ' + u + ' روی گوشی اندروید. فارسی ساده و کوتاه جواب بده (حداکثر ۳ جمله).' + toneLine + ' اگه نمی‌دونی بگو نمی‌دونم؛ الکی چیزی نساز.\n' +
+      'اگه کاربر خواست کاری روی گوشی انجام بشه، بعد از جوابت یک خط جدا بنویس: ابزار: {"tool":"نام","args":{...}}\n' +
+      'ابزارها: flashlight{on:true/false} call{to} sms{to,text} alarm{h,m} timer{sec} open_app{name} volume{action:up/down/set,percent} media{key:next/previous/play_pause} search{q} maps{q} weather{city} note{text} remember{text} task{text} battery{} notifications{}\n' +
+      'مثال: «چراغ رو روشن کن» ← «باشه!\nابزار: {"tool":"flashlight","args":{"on":true}}»' +
+      (facts.length ? '\nدربارهٔ ' + u + ' می‌دونی: ' + facts.join('، ') : '');
+  }
+  function localHistory(pairs) {
+    const h = J.S.history.slice(0, -1);
+    const out = [];
+    for (let i = h.length - 1; i > 0 && out.length < pairs * 2; i--) {
+      if (h[i].r !== 'u' && h[i - 1].r === 'u') { out.unshift(String(h[i - 1].t).slice(0, 160), String(h[i].t).slice(0, 220)); i--; }
+    }
+    return out;
+  }
+  function parseLocal(raw) {
+    const t = cleanLocal(raw);
+    const actions = [];
+    const keep = [];
+    t.split('\n').forEach((line) => {
+      const m = line.match(/^\s*(?:ابزار|tool)\s*[:：]\s*(\{.*\})\s*$/i);
+      if (m) {
+        try { const j = JSON.parse(m[1]); if (j && j.tool) { actions.push({ tool: j.tool, args: j.args || {} }); return; } } catch (e) { /* keep line */ }
+      }
+      keep.push(line);
+    });
+    const say = keep.join('\n').trim();
+    if (!actions.length) {
+      const j = extractJson(say);
+      if (j && (j.say || j.do)) return { say: j.say || '', actions: Array.isArray(j.do) ? j.do.filter((x) => x && x.tool) : [] };
+    }
+    return { say, actions };
+  }
+  async function localAsk(text) {
+    await J.local.ensureLoaded();
+    const model = S().local.model;
+    const small = model === 'q06';
+    const user = model === 'q17' ? text + ' /no_think' : text;
+    const raw = await J.local.generate(localSystem(small), localHistory(small ? 1 : 2), user);
+    return parseLocal(raw);
+  }
+
   function chat(messages, opts) {
     const k = kind();
+    if (k === 'local') {
+      const sys = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
+      const usr = messages.filter((m) => m.role !== 'system').map((m) => m.content).join('\n');
+      return J.local.ensureLoaded().then(() => J.local.generate(sys.slice(0, 1500), [], usr.slice(0, 2500))).then(cleanLocal);
+    }
     if (k === 'openai') return openaiChat(messages, opts);
     if (k === 'free') return freeChat(messages, opts);
     return Promise.reject(new Error('no_brain'));
@@ -119,6 +181,7 @@
 
   async function ask(text, hooks) {
     hooks = hooks || {};
+    if (kind() === 'local') return localAsk(text);
     const msgs = [{ role: 'system', content: systemPrompt() }];
     J.S.history.slice(-11, -1).forEach((h) => msgs.push({ role: h.r === 'u' ? 'user' : 'assistant', content: String(h.t).slice(0, 400) }));
     msgs.push({ role: 'user', content: text });

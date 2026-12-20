@@ -178,6 +178,45 @@
     return out || slot;
   };
 
+
+  // ---- numbers -> Persian words (so every voice reads them correctly) -----------------------
+  const W_ONES = ['صفر', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه', 'ده', 'یازده', 'دوازده', 'سیزده', 'چهارده', 'پانزده', 'شانزده', 'هفده', 'هجده', 'نوزده'];
+  const W_TENS = ['', '', 'بیست', 'سی', 'چهل', 'پنجاه', 'شصت', 'هفتاد', 'هشتاد', 'نود'];
+  const W_HUND = ['', 'صد', 'دویست', 'سیصد', 'چهارصد', 'پانصد', 'ششصد', 'هفتصد', 'هشتصد', 'نهصد'];
+  function below1000(n) {
+    const parts = [];
+    const h = Math.floor(n / 100);
+    const r = n % 100;
+    if (h) parts.push(W_HUND[h]);
+    if (r) {
+      if (r < 20) parts.push(W_ONES[r]);
+      else parts.push(W_TENS[Math.floor(r / 10)] + (r % 10 ? ' و ' + W_ONES[r % 10] : ''));
+    }
+    return parts.join(' و ');
+  }
+  J.numWords = function (n) {
+    n = Math.floor(Math.abs(Number(n) || 0));
+    if (n === 0) return 'صفر';
+    const parts = [];
+    [[1e9, 'میلیارد'], [1e6, 'میلیون'], [1e3, 'هزار']].forEach(([v, name]) => {
+      const q = Math.floor(n / v);
+      if (q) { parts.push((q === 1 && v === 1e3 ? '' : below1000(q) + ' ') + name); n %= v; }
+    });
+    if (n) parts.push(below1000(n));
+    return parts.join(' و ').replace(/\s+/g, ' ').trim();
+  };
+  /** make text easy for a speech engine: digits -> words, times, percents, phone numbers */
+  J.speechText = function (text) {
+    let t = J.enDigits(String(text));
+    t = t.replace(/(\d{1,3})[٬,](?=\d{3}\b)/g, '$1');
+    t = t.replace(/(ساعت\s+)?\b(\d{1,2}):(\d{2})\b/g, (m, pre, h, mi) => 'ساعت ' + J.numWords(+h) + (+mi ? ' و ' + J.numWords(+mi) + ' دقیقه' : ''));
+    t = t.replace(/(\d+(?:[.٫]\d+)?)\s*[%٪]/g, (m, x) => x + ' درصد');
+    t = t.replace(/(\d+)[.٫](\d+)/g, (m, a, b) => J.numWords(+a) + ' ممیز ' + J.numWords(+b));
+    t = t.replace(/\+?\d{7,}/g, (m) => m.replace(/\D/g, '').split('').map((d) => W_ONES[+d]).join(' '));
+    t = t.replace(/\d{1,12}/g, (m) => J.numWords(+m));
+    return t;
+  };
+
   // ---- misc ----------------------------------------------------------------
   J.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   J.pick = (a) => a[Math.floor(Math.random() * a.length)];
