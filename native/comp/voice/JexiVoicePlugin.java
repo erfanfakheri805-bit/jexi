@@ -4,6 +4,8 @@ import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -46,6 +48,31 @@ public class JexiVoicePlugin extends Plugin {
         } catch (Throwable ignore) {
         }
         r.put("canInstall", can);
+        // is the engine app already on the phone? is the installer file already downloaded?
+        String found = "";
+        try {
+            PackageManager pm = ctx().getPackageManager();
+            try {
+                pm.getPackageInfo("com.k2fsa.sherpa.onnx.tts.engine", 0);
+                found = "com.k2fsa.sherpa.onnx.tts.engine";
+            } catch (Exception ignore) {
+            }
+            if (found.length() == 0) {
+                for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
+                    String p = ai.packageName == null ? "" : ai.packageName.toLowerCase();
+                    if ((p.contains("sherpa") || p.contains("k2fsa")) && p.contains("tts")) {
+                        found = ai.packageName;
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        r.put("enginePkg", found);
+        r.put("engineInstalled", found.length() > 0);
+        String path = prefs().getString("dl_file", "");
+        File f = path.length() == 0 ? null : new File(path);
+        r.put("apkReady", f != null && f.exists() && f.length() > 20000000L);
         call.resolve(r);
     }
 
@@ -155,6 +182,23 @@ public class JexiVoicePlugin extends Plugin {
             call.resolve();
         } catch (Throwable t) {
             call.reject("install_error: " + t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openEngineApp(PluginCall call) {
+        try {
+            String pkg = call.getString("pkg", "");
+            Intent i = ctx().getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i == null) {
+                call.reject("no_launcher");
+                return;
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx().startActivity(i);
+            call.resolve();
+        } catch (Throwable t) {
+            call.reject("open_failed");
         }
     }
 

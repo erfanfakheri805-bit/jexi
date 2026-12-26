@@ -226,7 +226,8 @@
     let text = c.d.replace(/(یادم بنداز|یادم بیار|یاداوری کن|یاداوری|یاداوری|یاد اوری|یادم نره|خبرم کن|بهم یاداوری کن|یادم بده)/g, ' ');
     text = stripTimePhrases(text.replace(/\s+/g, ' ').trim());
     text = removeWords(text, ['که', 'رو', 'کن', 'منو', 'بهم', 'من']).trim();
-    return { text, at: when ? when.date.getTime() : null, assumed: when ? when.assumed : false };
+    text = removeWords(text, ['هر', 'روز', 'هرروز']).trim();
+    return { text, at: when ? when.date.getTime() : null, assumed: when ? when.assumed : false, repeat: /(^| )(هر ?روز)( |$)/.test(c.n) ? 'day' : '' };
   });
 
   rule('call', (c) => {
@@ -468,6 +469,54 @@
     return null;
   });
 
+  rule('bye', (c) => (/^(خداحافظ|خدانگهدار|خدا نگهدار|فعلا|فعلا خداحافظ|بای|بای بای|تمامه|همین بود|دیگه کاری نیست|کاری ندارم|قطع کن|برو استراحت کن|ممنون همین|ممنونم همین|مرسی همین|خداحافظ جکسی)$/.test(c.n) ? {} : null));
+
+  rule('listen', (c) => (/^(گوش بده|گوش کن|بشنو|بیا حرف بزنیم|حرف بزنیم|صحبت کنیم|باهام حرف بزن|باهام صحبت کن)$/.test(c.n) ? {} : null));
+
+  rule('meant', (c) => {
+    const m = c.n.match(/^منظورم (.+?) بود$/);
+    return m ? { text: m[1].trim() } : null;
+  });
+
+  rule('qa', (c) => {
+    const m = c.n.match(/^وقتی (?:ازت )?(?:پرسیدم|بپرسم|میپرسم|می پرسم|سوال کردم) (.+?) (?:بگو|جواب بده|جواب بدی) (.+)$/);
+    return m ? { q: m[1].trim(), a: m[2].trim() } : null;
+  });
+
+  rule('calc', (c) => {
+    const raw = J.enDigits(String(c.raw || ''));
+    const t = c.d;
+    if (!/\d/.test(raw + t)) return null;
+    const asks = /(چنده|چقدره|چند میشه|چند می شه|حساب کن|میشه|می شه|=)/.test(c.n + ' ' + raw);
+    let m = t.match(/(\d+(?:\.\d+)?) درصد (?:از )?(\d+(?:\.\d+)?)/);
+    if (m && asks) return { expr: m[1] + '٪ از ' + m[2], value: (+m[1]) * (+m[2]) / 100 };
+    m = raw.match(/(\d+(?:\.\d+)?)\s*([+\-×*\/÷xX])\s*(\d+(?:\.\d+)?)/);
+    let a, op, b;
+    if (m) { a = +m[1]; op = m[2]; b = +m[3]; }
+    else {
+      m = t.match(/(\d+(?:\.\d+)?) (جمع|به علاوه|بعلاوه|منهای|ضرب در|ضربدر|ضرب|تقسیم بر|تقسیم|در) (\d+(?:\.\d+)?)/);
+      if (!m || !asks) return null;
+      a = +m[1]; b = +m[3];
+      op = ({ 'جمع': '+', 'به علاوه': '+', 'بعلاوه': '+', 'منهای': '-', 'ضرب در': '*', 'ضربدر': '*', 'ضرب': '*', 'در': '*', 'تقسیم بر': '/', 'تقسیم': '/' })[m[2]];
+    }
+    if (!asks && !/^[\d\s.+\-×*\/÷xX]+$/.test(raw.trim())) return null;
+    let v;
+    if (op === '+') v = a + b; else if (op === '-') v = a - b; else if (op === '/' || op === '÷') v = b === 0 ? null : a / b; else v = a * b;
+    if (v === null || !isFinite(v)) return { expr: a + ' ' + op + ' ' + b, value: null };
+    return { expr: a + ' ' + (op === '*' || op === 'x' || op === 'X' ? '×' : op) + ' ' + b, value: Math.round(v * 1e6) / 1e6 };
+  });
+
+  rule('dice', (c) => {
+    const t = c.n;
+    if (/(تاس بنداز|تاس بریز|تاس بنداز)/.test(t)) return { kind: 'dice' };
+    if (/(سکه بنداز|شیر یا خط|سکه بنداز)/.test(t)) return { kind: 'coin' };
+    const m = c.d.match(/عدد (?:تصادفی )?بین (\d+) تا (\d+)/);
+    if (m) return { kind: 'range', lo: +m[1], hi: +m[2] };
+    return null;
+  });
+
+  rule('diag', (c) => (/^(گزارش وضعیت|عیب یابی|وضعیت برنامه|مشکل یابی|گزارش مشکل|گزارش عیب یابی)$/.test(c.n) ? {} : null));
+
   rule('operate', (c) => {
     const m = c.n.match(/^(?:اپراتور|خودت انجام بده|برام انجام بده|روی گوشی انجام بده|خودت برام انجام بده)\s*(?:که)?\s*(.+)$/);
     return m ? { goal: m[1].trim() } : null;
@@ -503,12 +552,67 @@
   });
 
   // these must be checked before everything else ("وقتی گفتم ... یعنی ماموریت" is a teaching sentence, not a mission request)
-  const FIRST = ['talk_crisis', 'stop', 'teach', 'upgrade', 'wrong', 'reply', 'wake', 'voiceinstall'];
+  const FIRST = ['talk_crisis', 'stop', 'teach', 'qa', 'meant', 'upgrade', 'wrong', 'reply', 'wake', 'voiceinstall'];
   const firstRules = FIRST.map((id) => RULES.find((r) => r.id === id)).filter(Boolean);
   const otherRules = RULES.filter((r) => FIRST.indexOf(r.id) < 0);
   RULES.splice(0, RULES.length, ...firstRules, ...otherRules);
 
+  // ------------------------------------------------------------------ fixing speech-recognition slips
+  const LEX = ['زنگ', 'بزن', 'بزنم', 'تماس', 'بگیر', 'تلفن', 'پیام', 'پیامک', 'بفرست', 'بنویس', 'جواب', 'بده', 'چراغ', 'قوه', 'روشن', 'خاموش',
+    'الارم', 'بیدارم', 'بیدار', 'تایمر', 'دقیقه', 'ساعت', 'ثانیه', 'یادم', 'بنداز', 'یادآوری', 'فردا', 'امروز', 'باز', 'بازش', 'اجرا', 'برنامه',
+    'صدا', 'زیاد', 'بیشتر', 'کمتر', 'اهنگ', 'موزیک', 'بعدی', 'قبلی', 'پخش', 'مکث', 'هوا', 'باتری', 'شارژ', 'اعلان', 'نوتیفیکیشن', 'برگرد',
+    'خونه', 'صفحه', 'اسکرین', 'قفل', 'بلوتوث', 'هواپیما', 'دوربین', 'عکس', 'سرچ', 'جستجو', 'مسیر', 'نقشه', 'یادداشت', 'یادت', 'کارهام',
+    'اضافه', 'سلام', 'خداحافظ', 'ممنون', 'جوک', 'ماموریت', 'درامد', 'ثبت', 'بگو', 'بخون', 'جدید', 'خودت', 'باهوش', 'هوشمند', 'ارتقا',
+    'گوش', 'بده', 'کن', 'نصب', 'فارسی', 'تنظیمات', 'پایین', 'بالا', 'اسکرول', 'کلیک', 'تایپ'];
+  const LEXSET = new Set(LEX);
+  const PH = (w) => w.replace(/[ثصس]/g, 'س').replace(/[ذضظزر]/g, 'ز').replace(/[طت]/g, 'ت').replace(/[حه]/g, 'ه').replace(/[قغ]/g, 'ق').replace(/[عائ]/g, 'ا');
+  const LEXPH = LEX.map((w) => PH(w));
+  function levS(a, b) {
+    const m = a.length; const n = b.length;
+    if (!m) return n; if (!n) return m;
+    let prev = []; let cur = [];
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      cur = [i];
+      for (let j = 1; j <= n; j++) cur[j] = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[n];
+  }
+  /** swaps words the recognizer probably misheard (e.g. رنگ -> زنگ) for the closest command word */
+  function correct(n) {
+    let changed = false;
+    const out = n.split(' ').map((t) => {
+      if (t.length < 3 || LEXSET.has(t) || /[0-9a-z]/.test(t)) return t;
+      const pt = PH(t);
+      let best = -1; let bestD = 99; let tie = false;
+      for (let i = 0; i < LEX.length; i++) {
+        if (Math.abs(LEX[i].length - t.length) > 1) continue;
+        const d = levS(pt, LEXPH[i]);
+        if (d < bestD) { bestD = d; best = i; tie = false; } else if (d === bestD && LEXPH[i] !== LEXPH[best]) tie = true;
+      }
+      const limit = t.length >= 8 ? 2 : t.length >= 5 ? 1 : 0;
+      if (best >= 0 && !tie && bestD <= limit) { changed = true; return LEX[best]; }
+      return t;
+    });
+    return changed ? out.join(' ') : n;
+  }
+
   // ------------------------------------------------------------------ public api
+  function runRules(c, toks) {
+    for (const r of RULES) {
+      let res = null;
+      try { res = r.fn(c); } catch (e) { res = null; }
+      if (res) {
+        for (const k of ['text', 'name', 'q', 'to', 'app', 'phrase', 'cmd', 'goal', 'a']) {
+          if (typeof res[k] === 'string' && res[k]) res[k] = J.restore(toks, res[k]);
+        }
+        return { intent: r.id, args: res, text: c.n };
+      }
+    }
+    return null;
+  }
+
   function match(text, env) {
     env = env || {};
     const now = env.now || new Date();
@@ -516,21 +620,13 @@
     let n = J.tokNorm(toks);
     if (!n) return null;
     n = protectWeekdays(cleanEdges(n, env));
-    const d = J.wordsToDigits(n);
-    const c = { n, d, raw: text, now, env };
-    for (const r of RULES) {
-      let res = null;
-      try {
-        res = r.fn(c);
-      } catch (e) {
-        res = null;
-      }
-      if (res) {
-        for (const k of ['text', 'name', 'q', 'to', 'app', 'phrase', 'cmd', 'goal']) {
-          if (typeof res[k] === 'string' && res[k]) res[k] = J.restore(toks, res[k]);
-        }
-        return { intent: r.id, args: res, text: n };
-      }
+    const c = { n, d: J.wordsToDigits(n), raw: text, now, env };
+    const first = runRules(c, toks);
+    if (first) return first;
+    const n2 = correct(n);
+    if (n2 !== n) {
+      const c2 = { n: n2, d: J.wordsToDigits(n2), raw: text, now, env };
+      return runRules(c2, toks);
     }
     return null;
   }

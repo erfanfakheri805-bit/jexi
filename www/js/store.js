@@ -7,16 +7,16 @@
   const DEFAULTS = {
     profile: { userName: '', aiName: 'جکسی', tone: 'friend', onboarded: false },
     settings: {
-      stt: 'auto', speak: true, handsFree: false, confirm: true,
+      stt: 'auto', speak: true, handsFree: false, confirm: false,
       provider: 'none', baseUrl: '', apiKey: '', model: '', persistentNotif: false,
-      speechRate: 1.0, dailyBrief: false, briefHour: 8,
+      speechRate: 1.0, dailyBrief: false, briefHour: 8, lockScreen: true, callMode: true,
       local: { model: 'q06', state: 'none', ready: false, urlIdx: 0, mobile: false },
-      wake: { on: false, variants: [] }, msgAnnounce: false,
+      wake: { on: false, variants: [], grammarOn: true }, msgAnnounce: false,
       voiceKit: { state: 'none', version: '' },
     },
-    facts: [], history: [], notes: [], tasks: [], reminders: [], aliases: [], learned: [],
+    facts: [], history: [], notes: [], tasks: [], reminders: [], aliases: [], learned: [], nicks: {}, qa: [],
     income: { profile: { skills: [], hours: 2, laptop: false, goal: 0 }, progress: {}, log: [], streak: { last: '', count: 0 }, chosen: '', doneToday: '' },
-    errors: [],
+    errors: [], ver: 0,
     stats: { opens: 0, firstOpen: 0, lastOpen: 0 },
   };
 
@@ -36,6 +36,11 @@
     data = merge(JSON.parse(JSON.stringify(DEFAULTS)), JSON.parse(localStorage.getItem(KEY) || '{}'));
   } catch (e) {
     data = JSON.parse(JSON.stringify(DEFAULTS));
+  }
+  // one-time upgrades of older saved data
+  if ((data.ver || 0) < 2) {
+    data.settings.confirm = false; // do the action right away (can be turned back on in settings)
+    data.ver = 2;
   }
   let timer = null;
   J.S = data;

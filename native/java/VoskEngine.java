@@ -87,6 +87,36 @@ public class VoskEngine {
         }
     }
 
+    /** Opens the microphone; the plain MIC source hears far/quiet voices better than VOICE_RECOGNITION on many phones. */
+    static AudioRecord openRecorder(int bufSize) {
+        int[] sources = {MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION};
+        for (int i = 0; i < sources.length; i++) {
+            try {
+                AudioRecord ar = new AudioRecord(sources[i], 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                if (ar.getState() == AudioRecord.STATE_INITIALIZED) return ar;
+                ar.release();
+            } catch (Throwable ignore) {
+            }
+        }
+        return null;
+    }
+
+    /** Quiet or far voices are made louder (up to 6x) so the small offline model hears them better. */
+    static void applyGain(short[] b, int n) {
+        long sum = 0;
+        for (int i = 0; i < n; i++) sum += (long) b[i] * b[i];
+        double rms = Math.sqrt(sum / (double) Math.max(1, n));
+        if (rms < 120.0) return;
+        double g = Math.min(6.0, 2500.0 / rms);
+        if (g <= 1.15) return;
+        for (int i = 0; i < n; i++) {
+            int v = (int) (b[i] * g);
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            b[i] = (short) v;
+        }
+    }
+
     private static String extract(String json, String key) {
         try {
             return new JSONObject(json).optString(key, "").trim();
@@ -108,9 +138,8 @@ public class VoskEngine {
                     rec = new Recognizer(model, 16000.0f);
                     int minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                     int bufSize = Math.max(minBuf, 16000) * 2;
-                    ar = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
-                    if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
+                    ar = openRecorder(bufSize);
+                    if (ar == null) {
                         running = false;
                         l.onError("audio_init");
                         return;
@@ -129,6 +158,7 @@ public class VoskEngine {
                             return;
                         }
                         if (n == 0) continue;
+                        applyGain(buf, n);
                         long now = System.currentTimeMillis();
                         if (rec.acceptWaveForm(buf, n)) {
                             String text = extract(rec.getResult(), "text");

@@ -87,8 +87,10 @@ def prepare_brain():
     except Exception as e:
         die("LiteRT-LM classes.jar unreadable: %s" % e, 20)
     missing = [c for c in need if "com/google/ai/edge/litertlm/%s.class" % c not in have]
+    sample = sorted(n for n in have if n.startswith("com/google/ai/edge/litertlm/") and "$" not in n)[:60]
+    log("LiteRT-LM classes (first 60):", [n.split("/")[-1] for n in sample])
     if missing:
-        die("LiteRT-LM API changed, missing classes: %s" % missing, 20)
+        log("WARNING: expected classes not found at the usual place (the compiler will decide):", missing)
     kgp = "2.1.0"
     try:
         kmeta = http_get("https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/maven-metadata.xml", 60).decode()

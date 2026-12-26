@@ -25,6 +25,8 @@
     const ai = J.S.profile.aiName || 'جکسی';
     await J.native.callPlug('JexiWake', 'configure', {
       variants: W.variants(),
+      grammar: J.S.settings.wake.variants || [],
+      grammarOn: J.S.settings.wake.grammarOn !== false,
       title: ai + ' گوش‌به‌زنگه',
       text: 'بگو «هی ' + ai + '» — برای خاموش کردن، دکمهٔ «خاموش» رو بزن',
       stopLabel: 'خاموش',
@@ -57,10 +59,11 @@
     if (hasPlug()) { try { await J.native.callPlug('JexiWake', 'stop'); } catch (e) { /* ignore */ } }
   };
 
-  /** the app screen is visible -> the app owns the microphone */
-  W.pause = async function (paused) {
-    if (!hasPlug() || !J.S.settings.wake.on) return;
-    try { await J.native.callPlug('JexiWake', 'pause', { paused: !!paused }); } catch (e) { /* ignore */ }
+  /** the listener now pauses itself whenever the Jexi screen is in front; this only clears the "tap to talk" alert */
+  W.pause = async function () {};
+  W.dismissAlert = async function () {
+    if (!hasPlug()) return;
+    try { await J.native.callPlug('JexiWake', 'dismissAlert'); } catch (e) { /* ignore */ }
   };
 
   W.openOverlay = async function () { try { await J.native.callPlug('JexiWake', 'openOverlaySettings'); } catch (e) { /* ignore */ } };

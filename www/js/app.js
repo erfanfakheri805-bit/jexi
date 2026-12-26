@@ -105,14 +105,17 @@
         }
       } else if (typingEl) { typingEl.remove(); typingEl = null; }
     },
-    status(t) { $('statusText').textContent = t || ''; $('stopBtn').hidden = !(J.engine && J.engine.isOperating()); },
+    status(t) { $('statusText').textContent = t || ''; $('stopBtn').hidden = !((J.engine && J.engine.isOperating()) || call.on); },
+    startCall(fromWake) { startCall(fromWake); },
+    endCall() { if (call.on) call.endAfter = true; },
     gotoTab(n) { showView(n); },
-    stop() { J.voice.stopListening(); J.voice.stopSpeaking(); handsFree = false; setFace('idle'); $('micBtn').classList.remove('on'); },
+    stop() { J.voice.stopListening(); J.voice.stopSpeaking(); if (call.on) endCall('stop'); setFace('idle'); $('micBtn').classList.remove('on'); },
     refreshNames() { applyNames(); },
   };
 
   let busy = false;
-  let handsFree = false;
+  const call = { on: false, silent: 0, errors: 0, fromWake: false, endAfter: false };
+
   async function send(text, fromVoice) {
     text = String(text || '').trim();
     if (!text) return;
@@ -131,32 +134,84 @@
     turn = null;
     busy = false;
     setFace(mood || 'idle');
-    if (mood) { const mm = mood; mood = ''; setTimeout(() => { if (!busy && !J.voice.isListening()) setFace('idle'); }, 3500); void mm; }
+    if (mood) { mood = ''; setTimeout(() => { if (!busy && !J.voice.isListening()) setFace('idle'); }, 3500); }
     if (speech) { try { await J.voice.speak(speech); } catch (e) { /* ignore */ } }
-    if (handsFree && fromVoice) setTimeout(listenOnce, 500);
+    if (call.endAfter) { call.endAfter = false; await endCall('bye'); }
   }
 
-  let silentRounds = 0;
+  // one listening round (shows the microphone state)
+  async function listenRaw() {
+    if (J.voice.isListening()) return { error: 'busy' };
+    setFace('listening');
+    $('micBtn').classList.add('on');
+    io.status(call.on ? 'در تماس هستیم… بگو «خداحافظ» تا قطع کنم' : 'دارم گوش می‌دم…');
+    const r = await J.voice.listen({ onPartial: (t) => { $('msg').value = t; } });
+    $('micBtn').classList.remove('on');
+    $('msg').value = '';
+    if (!call.on) io.status('');
+    if (!r.text) setFace('idle');
+    return r;
+  }
+
+  // single shot: one question, one answer
   async function listenOnce() {
     if (J.voice.isListening()) { J.voice.stopListening(); return; }
     if (busy) return;
-    setFace('listening');
-    $('micBtn').classList.add('on');
-    io.status('دارم گوش می‌دم…');
-    const r = await J.voice.listen({ onPartial: (t) => { $('msg').value = t; } });
-    $('micBtn').classList.remove('on');
-    io.status('');
-    if (r.text) { silentRounds = 0; await send(r.text, true); return; }
-    setFace('idle');
-    $('msg').value = '';
-    if (r.nomatch) {
-      silentRounds++;
-      if (handsFree && silentRounds < 2) { setTimeout(listenOnce, 400); return; }
-      J.toast('چیزی نشنیدم؛ دوباره امتحان کن');
-    } else if (r.message) {
-      addMsg('a', '🎤 ' + r.message, { noSave: true, ok: false });
+    const r = await listenRaw();
+    if (r.text) { await send(r.text, true); return; }
+    if (r.nomatch) J.toast('چیزی نشنیدم؛ دوباره امتحان کن');
+    else if (r.message) addMsg('a', '🎤 ' + r.message, { noSave: true, ok: false });
+  }
+
+  // "like a phone call": keeps listening after every answer until you say goodbye or stay silent
+  async function startCall(fromWake) {
+    if (call.on) return;
+    call.on = true; call.silent = 0; call.errors = 0; call.fromWake = !!fromWake; call.endAfter = false;
+    $('stopBtn').hidden = false;
+    if (fromWake && J.S.settings.lockScreen) { try { await J.native.call('lockMode', { on: true }); } catch (e) { /* ignore */ } }
+    callLoop();
+  }
+
+  async function callLoop() {
+    while (call.on) {
+      if (busy) { await J.sleep(250); continue; }
+      const r = await listenRaw();
+      if (!call.on) break;
+      if (r.text) { call.silent = 0; call.errors = 0; await send(r.text, true); continue; }
+      if (r.nomatch) {
+        call.silent++;
+        if (call.silent >= 3) {
+          const t = J.say('idle');
+          addMsg('a', t, { noSave: true });
+          try { await J.voice.speak(t); } catch (e) { /* ignore */ }
+          await endCall('idle');
+          break;
+        }
+        continue;
+      }
+      call.errors++;
+      if (call.errors >= 4) {
+        addMsg('a', '🎤 ' + (r.message || 'میکروفون مشکل داره؛ تماس رو قطع کردم.'), { noSave: true, ok: false });
+        await endCall('error');
+        break;
+      }
+      await J.sleep(900);
     }
-    handsFree = false;
+  }
+
+  async function endCall(why) {
+    if (!call.on) return;
+    call.on = false;
+    J.voice.stopListening();
+    J.voice.stopSpeaking();
+    $('micBtn').classList.remove('on');
+    setFace('idle');
+    io.status('');
+    $('stopBtn').hidden = true;
+    try { await J.native.call('lockMode', { on: false }); } catch (e) { /* ignore */ }
+    if (call.fromWake) { try { await J.native.call('goBackground'); } catch (e) { /* ignore */ } }
+    call.fromWake = false;
+    void why;
   }
 
   // ------------------------------------------------------------------ names, chips, tabs
@@ -346,7 +401,8 @@
     h += card('<h3>🗣️ صدای فارسی من</h3><div id="vcBox"><p class="note">در حال بررسی…</p></div>');
     h += card('<h3>🎤 صدا</h3>' +
       '<div class="row"><div class="grow"><div class="t">جواب‌ها رو با صدا بگو</div><div class="d">نیاز به موتور صدای فارسی روی گوشی</div></div>' + sw('speak', s.speak) + '</div>' +
-      '<div class="row"><div class="grow"><div class="t">حالت دست‌آزاد</div><div class="d">بعد از هر جواب، دوباره گوش می‌دم تا بگی «بس کن»</div></div>' + sw('handsFree', s.handsFree) + '</div>' +
+      '<div class="row"><div class="grow"><div class="t">مکالمهٔ پیوسته (مثل تماس تلفنی)</div><div class="d">بعد از هر جواب دوباره گوش می‌دم تا بگی «خداحافظ»</div></div>' + sw('callMode', s.callMode) + '</div>' +
+      '<div class="row"><div class="grow"><div class="t">کار کردن وقتی گوشی قفله</div><div class="d">با «هی ' + esc(p.aiName) + '» صفحه روشن می‌شه و روی قفل‌صفحه جواب می‌دم. حواست باشه نزدیک گوشی هر کسی می‌تونه فرمان بده.</div></div>' + sw('lockScreen', s.lockScreen) + '</div>' +
       '<div class="field"><label>موتور تشخیص گفتار</label><select id="stStt"><option value="auto"' + (s.stt === 'auto' ? ' selected' : '') + '>خودکار (اول گوشی، بعد آفلاین)</option><option value="system"' + (s.stt === 'system' ? ' selected' : '') + '>فقط تشخیص گفتار گوشی</option><option value="vosk"' + (s.stt === 'vosk' ? ' selected' : '') + '>فقط آفلاین (بدون اینترنت)</option></select></div>' +
       '<div class="field"><label>سرعت صحبت من</label><input id="stRate" type="range" min="0.7" max="1.4" step="0.05" value="' + (s.speechRate || 1) + '"></div><button class="btn small" id="stTestVoice">آزمایش صدا</button>');
     h += card('<h3>🎙️ «هی ' + esc(p.aiName) + '» — همیشه‌گوش</h3><p class="note">با این قابلیت از هر جای گوشی می‌تونی صدام کنی. فقط روی خود گوشی و بدون اینترنت پردازش می‌شه؛ یه اعلان دائمی می‌ذاره و میکروفون باز می‌مونه، پس باتری بیشتری مصرف می‌شه. وقتی گوشی قفله فقط یه اعلان می‌بینی که با یه لمس صدام می‌زنه.</p><div id="wkBox"><p class="note">در حال بررسی…</p></div>');
@@ -357,7 +413,7 @@
       '<div class="row"><div class="grow"><div class="t">اعلان دائمی «گوش‌به‌زنگم»</div><div class="d">با یه لمس روی اعلان، برنامه باز می‌شه و گوش می‌دم</div></div>' + sw('persistentNotif', s.persistentNotif) + '</div>');
     const errs = J.S.errors.slice(-6).reverse();
     h += card('<h3>💾 داده‌ها</h3><p class="note">همهٔ حافظه، یادداشت‌ها و تنظیمات فقط روی همین گوشی‌ه. فقط متن گفتگوهایی که به مغز آنلاین می‌فرستی از گوشی بیرون می‌ره.</p><div class="btns"><button class="btn" id="dtExport">کپی پشتیبان</button><button class="btn" id="dtImport">بازیابی پشتیبان</button><button class="btn warn" id="dtReset">پاک کردن همه‌چیز</button></div>' +
-      '<div class="sec">عیب‌یابی</div><p class="note">نسخه ۱٫۰ · ' + (J.native.available() ? 'اتصال به بخش اندرویدی برقراره' : 'بخش اندرویدی در دسترس نیست (نسخهٔ مرورگر)') + '</p>' + (errs.length ? '<div class="mono note">' + errs.map((e) => esc(e.w + ': ' + e.m)).join('<br>') + '</div>' : '<p class="note">خطایی ثبت نشده ✅</p>'));
+      '<div class="sec">عیب‌یابی</div><div class="btns"><button class="btn" id="dgReport">📋 گزارش وضعیت (برای ارسال به پشتیبان)</button></div><p class="note">نسخه ۱٫۰ · ' + (J.native.available() ? 'اتصال به بخش اندرویدی برقراره' : 'بخش اندرویدی در دسترس نیست (نسخهٔ مرورگر)') + '</p>' + (errs.length ? '<div class="mono note">' + errs.map((e) => esc(e.w + ': ' + e.m)).join('<br>') + '</div>' : '<p class="note">خطایی ثبت نشده ✅</p>'));
     const v = $('v-settings');
     v.innerHTML = h;
     bindSettings(v);
@@ -370,25 +426,39 @@
   async function refreshVoiceCard() {
     const box = $('v-settings').querySelector('#vcBox');
     if (!box) return;
-    const caps = await J.voice.refreshCaps();
+    const st = await J.voiceKit.state();
     const ks = J.S.settings.voiceKit;
     let html;
-    if (caps.ttsFa) {
-      html = '<p class="big">✅ صدای فارسی آماده‌ست</p>' + (caps.ttsEngine ? '<p class="note">موتور: ' + esc(caps.ttsEngine) + '</p>' : '') + '<div class="btns"><button class="btn" id="vcTest">آزمایش صدا</button></div>';
+    if (st.ttsFa) {
+      html = '<p class="big">✅ صدای فارسی آماده‌ست</p>' + (st.engine ? '<p class="note">موتور: ' + esc(st.engine) + '</p>' : '') + '<div class="btns"><button class="btn" id="vcTest">آزمایش صدا</button></div>';
+    } else if (st.engineInstalled) {
+      html = '<p class="note">موتور صدای فارسی روی گوشی <b>نصبه</b> (دانلود دوباره لازم نیست) ولی هنوز فعال نشده.</p><div class="btns"><button class="btn primary" id="vcActivate">فعال‌سازی</button><button class="btn" id="vcOpenEng">باز کردن برنامهٔ موتور</button><button class="btn" id="vcTts">تنظیمات صدای گوشی</button></div>';
     } else if (ks.state === 'downloading') {
       html = '<p class="big" id="vcTxt">در حال دانلود صدا…</p><div class="bar"><i id="vcFill" style="width:' + (J.voiceKit.progress.pct || 0) + '%"></i></div><div class="btns"><button class="btn" id="vcCancel">لغو</button></div>';
+    } else if (st.apkReady && J.voiceKit.available()) {
+      html = '<p class="note">فایل نصب صدا قبلاً دانلود شده؛ فقط نصبش کن (دانلود دوباره لازم نیست).</p><div class="btns"><button class="btn primary" id="vcInstallOnly">نصب</button><button class="btn" id="vcRescan">دوباره پیدا کن</button></div>';
     } else if (J.voiceKit.available()) {
-      html = '<p class="note">روی گوشی صدای فارسی پیدا نشد، برای همین فقط می‌نویسم. می‌تونم یه موتور صدای فارسی آفلاین (حدود ۸۵ مگ) دانلود و نصب کنم؛ فقط با وای‌فای، و اندروید موقع نصب ازت تأیید می‌گیره. بعد از نصب جکسی خودش ازش استفاده می‌کنه و لازم نیست چیزی تنظیم کنی.</p>' + (ks.state === 'failed' ? '<p class="note" style="color:var(--rose)">دفعهٔ قبل ناموفق بود؛ دوباره امتحان کن.</p>' : '') + '<div class="btns"><button class="btn primary" id="vcInstall">🔊 نصب صدای فارسی</button><button class="btn" id="vcRescan">دوباره پیدا کن</button><button class="btn" id="vcTts">تنظیمات صدای گوشی</button></div>';
+      html = '<p class="note">روی گوشی صدای فارسی پیدا نشد، برای همین فقط می‌نویسم. می‌تونم یه موتور صدای فارسی آفلاین (حدود ۸۵ مگ) دانلود و نصب کنم؛ فقط با وای‌فای، و اندروید موقع نصب ازت تأیید می‌گیره. بعد از نصب جکسی خودش ازش استفاده می‌کنه.</p>' + (ks.state === 'failed' ? '<p class="note" style="color:var(--rose)">دفعهٔ قبل ناموفق بود؛ دوباره امتحان کن.</p>' : '') + '<div class="btns"><button class="btn primary" id="vcInstall">🔊 نصب صدای فارسی</button><button class="btn" id="vcRescan">دوباره پیدا کن</button><button class="btn" id="vcTts">تنظیمات صدای گوشی</button></div>';
     } else {
       html = '<p class="note">صدای فارسی روی گوشی نیست و این بیلد نصب خودکارش رو نداره. یه موتور «تبدیل متن به گفتار فارسی» نصب کن و تو تنظیمات صدای گوشی فعالش کن؛ بعد «دوباره پیدا کن» رو بزن.</p><div class="btns"><button class="btn" id="vcRescan">دوباره پیدا کن</button><button class="btn" id="vcTts">تنظیمات صدای گوشی</button></div>';
     }
+    html += '<div class="btns"><button class="btn small" id="vcReport">گزارش موتورهای صدا</button></div>';
     box.innerHTML = html;
     const on = (id, fn) => { const e = box.querySelector(id); if (e) e.onclick = fn; };
     on('#vcTest', () => J.voice.speak(J.tpl('سلام {u}! حالا می‌تونم باهات حرف بزنم. ساعت الان ' + J.fmtTimeFa(new Date()) + ' است.')));
+    on('#vcActivate', async () => { J.toast('دارم فعالش می‌کنم…'); const ok = await J.voiceKit.activate(st.enginePkg); J.toast(ok ? 'فعال شد 🎉' : 'هنوز فعال نشد؛ «باز کردن برنامهٔ موتور» رو امتحان کن', 5000); refreshVoiceCard(); });
+    on('#vcOpenEng', async () => { const ok = await J.voiceKit.openEngine(st.enginePkg); if (!ok) J.toast('برنامهٔ موتور باز نشد'); });
+    on('#vcInstallOnly', async () => { const ok = await J.voiceKit.install(); J.toast(ok ? 'صفحهٔ نصب باز شد؛ «نصب» رو بزن' : 'نصب شروع نشد', 4500); });
     on('#vcInstall', async () => { const r = await J.voiceKit.start({}); J.toast(r.ok ? 'دانلود صدا شروع شد 🔊' : (r.reason === 'not_found' ? 'سرور صدا در دسترس نیست (فیلترینگ؟)' : 'شروع نشد'), 4500); refreshVoiceCard(); });
     on('#vcCancel', async () => { await J.voiceKit.cancel(); refreshVoiceCard(); });
-    on('#vcRescan', async () => { try { await J.native.call('ttsRescan'); } catch (e) { /* ignore */ } J.toast('دارم موتورهای صدا رو می‌گردم…'); await J.sleep(3500); refreshVoiceCard(); });
+    on('#vcRescan', async () => { try { await J.native.call('ttsRescan'); } catch (e) { /* ignore */ } J.toast('دارم موتورهای صدا رو می‌گردم…'); await J.sleep(3500); await J.voiceKit.autoActivate(); refreshVoiceCard(); });
     on('#vcTts', () => J.native.call('openSettings', { page: 'tts' }).catch(() => J.toast('باز نشد')));
+    on('#vcReport', async () => {
+      let r = {};
+      try { r = await J.native.call('ttsEngines'); } catch (e) { /* ignore */ }
+      const list = (r.engines || []).map((e) => '<div class="row"><div class="grow"><div class="t">' + esc(e.label) + '</div><div class="d mono">' + esc(e.name) + (e.name === r.current ? ' ← در حال استفاده' : '') + '</div></div></div>').join('');
+      openModal('<h2>موتورهای صدای گوشی</h2>' + (list || '<p class="note">هیچ موتوری گزارش نشد.</p>') + '<p class="note">پیش‌فرض گوشی: ' + esc(r.default || '—') + ' · فارسی: ' + (r.fa ? 'پیدا شد ✅' : 'پیدا نشد') + '</p><div class="btns"><button class="btn" id="rpX">بستن</button></div>', (sh) => { sh.querySelector('#rpX').onclick = closeModal; });
+    });
   }
 
   function onVoiceKitEvent(ev) {
@@ -409,6 +479,8 @@
       io.say('صدای فارسی آماده شد 🎉 از این به بعد باهات حرف می‌زنم.', { mood: 'happy', silent: true });
       J.voice.speak(J.tpl('سلام {u}! حالا می‌تونم باهات حرف بزنم.'));
       if ($('v-settings').classList.contains('on')) refreshVoiceCard();
+    } else if (ev.type === 'not_installed') {
+      io.say('به نظر می‌رسه نصب کامل نشد (تأیید نکردی یا اندروید جلوش رو گرفت). فایل دانلودشده سر جاشه؛ دوباره «صدای فارسی نصب کن» بگو تا بدون دانلود نصبش کنم.');
     } else if (ev.type === 'not_ready') {
       io.say('نصب انجام شد ولی صدا هنوز فعال نشده. اگه نصب رو تأیید نکردی بزن؛ وگرنه از تنظیمات صدای گوشی، موتور «Next-gen Kaldi / Sherpa» رو انتخاب کن و بعد «دوباره پیدا کن» رو بزن.');
       io.choices({ prompt: '', items: [{ label: '⚙️ تنظیمات صدای گوشی', run: async () => { await J.native.call('openSettings', { page: 'tts' }); } }] });
@@ -440,7 +512,14 @@
     openModal('<h2>آموزش صدای من</h2><p class="note">سه بار، با صدای معمولی و از فاصلهٔ همیشگی بگو «هی ' + esc(ai) + '». هر بار اول دکمهٔ «گوش بده» رو بزن و بعد بگو. اینطوری یاد می‌گیرم تشخیص گفتار آفلاین صدای تو رو چطور می‌نویسه.</p><div id="enList" class="note"></div><div class="btns"><button class="btn primary" id="enGo">🎤 گوش بده</button><button class="btn" id="enDone">تموم شد</button></div>', (sh) => {
       const list = sh.querySelector('#enList');
       let n = 0;
-      sh.querySelector('#enDone').onclick = async () => { closeModal(); try { await J.wake.configure(); } catch (e) { /* ignore */ } J.toast('ذخیره شد ✅'); };
+      sh.querySelector('#enDone').onclick = async () => {
+        closeModal();
+        try {
+          await J.wake.configure();
+          if (J.S.settings.wake.on) { await J.wake.stop(); J.S.settings.wake.on = true; J.save(); await J.wake.start(); }
+        } catch (e) { /* ignore */ }
+        J.toast('ذخیره شد ✅');
+      };
       sh.querySelector('#enGo').onclick = async () => {
         const b = sh.querySelector('#enGo');
         b.disabled = true; b.textContent = 'بگو «هی ' + ai + '»…';
@@ -521,6 +600,7 @@
     on('#brModel', 'change', (e) => { s.model = e.target.value.trim(); J.save(); });
     on('#stStt', 'change', (e) => { s.stt = e.target.value; J.save(); });
     on('#stRate', 'change', (e) => { s.speechRate = parseFloat(e.target.value) || 1; J.save(); });
+    on('#dgReport', 'click', () => { showView('chat'); send('گزارش وضعیت'); });
     on('#msList', 'click', () => { showView('chat'); send('پیام های جدید رو بخون'); });
     on('#stTestVoice', 'click', () => J.voice.speak(J.tpl('سلام {u}! من {ai} هستم و صدام همینه.')));
     v.querySelectorAll('[data-sw]').forEach((b) => b.addEventListener('click', () => {
@@ -665,11 +745,16 @@
     $('msg').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send($('msg').value); } });
     $('msg').addEventListener('focus', () => document.body.classList.add('kb'));
     $('msg').addEventListener('blur', () => setTimeout(() => document.body.classList.remove('kb'), 150));
-    $('micBtn').onclick = () => { handsFree = !!J.S.settings.handsFree; silentRounds = 0; listenOnce(); };
-    $('stopBtn').onclick = () => { J.engine.handle('بس کن', io); };
+    $('micBtn').onclick = () => {
+      if (call.on) { endCall('user'); return; }
+      if (J.voice.isListening()) { J.voice.stopListening(); return; }
+      if (J.S.settings.callMode) startCall(false); else listenOnce();
+    };
+    $('stopBtn').onclick = () => { if (call.on) endCall('user'); else J.engine.handle('بس کن', io); };
 
     J.voice.hooks.onSpeak = (on) => { if (!busy) setFace(on ? 'speaking' : 'idle'); else if (on) setFace('speaking'); };
     try { await J.voice.init(); } catch (e) { J.logErr('voice.init', e); }
+    J.voiceKit.autoActivate().catch((e) => J.logErr('voice.auto', e));
 
     // restore the last part of the conversation
     J.S.history.slice(-14).forEach((m) => addMsg(m.r === 'u' ? 'u' : 'a', m.t, { noSave: true }));
@@ -678,7 +763,7 @@
       const L = J.native.ln();
       if (L && L.addListener) L.addListener('localNotificationActionPerformed', (ev) => {
         const x = ev && ev.notification && ev.notification.extra;
-        if (x && x.type === 'talk') setTimeout(() => { handsFree = !!J.S.settings.handsFree; listenOnce(); }, 600);
+        if (x && x.type === 'talk') setTimeout(() => { if (J.S.settings.callMode) startCall(false); else listenOnce(); }, 600);
         if (x && x.type === 'brief') setTimeout(() => { showView('chat'); J.engine.brief(io); }, 600);
       });
     } catch (e) { J.logErr('ln.listener', e); }
@@ -688,8 +773,7 @@
     J.voiceKit.onEvent = onVoiceKitEvent;
     J.voiceKit.resume();
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) { J.wake.pause(true); checkLaunch(); J.voiceKit.afterInstall(); }
-      else { J.wake.pause(false); }
+      if (!document.hidden) { J.wake.dismissAlert(); checkLaunch(); J.voiceKit.afterInstall(); }
     });
     window.addEventListener('focus', checkLaunch);
     msgConfigure();
@@ -698,7 +782,6 @@
         const st = await J.wake.status();
         if (!st.running) await J.wake.start();
         else await J.wake.configure();
-        J.wake.pause(true);
       })().catch((e) => J.logErr('wake.boot', e));
     }
 
@@ -718,9 +801,10 @@
       const r = await J.native.call('consumeLaunch');
       if (r && r.action === 'listen') {
         showView('chat');
+        J.wake.dismissAlert();
+        if (J.S.settings.lockScreen) { try { await J.native.call('lockMode', { on: true }); } catch (e) { /* ignore */ } }
         await wakeAck();
-        handsFree = !!J.S.settings.handsFree;
-        listenOnce();
+        startCall(true);
       }
     } catch (e) { /* ignore */ }
   }

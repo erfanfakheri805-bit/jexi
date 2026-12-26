@@ -1,5 +1,6 @@
 package com.jexi.assistant;
 
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -15,10 +16,13 @@ import android.media.MediaRecorder;
 import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.provider.Settings;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.util.List;
 import org.vosk.Model;
 import org.vosk.Recognizer;
 
@@ -129,6 +133,40 @@ public class JexiListenService extends Service {
     }
 
     // ---------------------------------------------------------------- listening loop
+    /** true while the Jexi screen is in front: then the app owns the microphone. */
+    private boolean appInForeground() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            List<ActivityManager.RunningAppProcessInfo> list = am.getRunningAppProcesses();
+            if (list == null) return false;
+            String me = getPackageName();
+            for (ActivityManager.RunningAppProcessInfo p : list) {
+                if (me.equals(p.processName)) return p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+            }
+        } catch (Throwable ignore) {
+        }
+        return false;
+    }
+
+    /** grammar = only the phrases the recognizer already wrote for this user's voice (see "learn my voice"). */
+    private String grammarOrNull() {
+        try {
+            if (!prefs().getBoolean("wake_grammar_on", true)) return null;
+            JSONArray arr = new JSONArray(prefs().getString("wake_grammar", "[]"));
+            if (arr.length() == 0) return null;
+            JSONArray g = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                String v = norm(arr.optString(i, ""));
+                if (v.length() >= 3) g.put(v);
+            }
+            if (g.length() == 0) return null;
+            g.put("[unk]");
+            return g.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void loop() {
         running = true;
         lastError = "";
@@ -136,12 +174,23 @@ public class JexiListenService extends Service {
         Recognizer rec = null;
         try {
             Model model = VoskEngine.loadModel(getApplicationContext());
-            rec = new Recognizer(model, 16000.0f);
+            String grammar = grammarOrNull();
+            try {
+                rec = (grammar != null) ? new Recognizer(model, 16000.0f, grammar) : new Recognizer(model, 16000.0f);
+            } catch (Throwable t) {
+                rec = new Recognizer(model, 16000.0f);
+            }
             short[] buf = new short[4000];
             long cooldownUntil = 0L;
+            long lastFgCheck = 0L;
+            boolean fg = false;
             while (!stopFlag) {
                 long now = System.currentTimeMillis();
-                if (paused || now < pausedUntil) {
+                if (now - lastFgCheck > 400L) {
+                    fg = appInForeground();
+                    lastFgCheck = now;
+                }
+                if (paused || fg || now < pausedUntil) {
                     if (ar != null) {
                         try {
                             ar.stop();
@@ -155,15 +204,9 @@ public class JexiListenService extends Service {
                 }
                 if (ar == null) {
                     int min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                    ar = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 16000) * 2);
-                    if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
+                    ar = VoskEngine.openRecorder(Math.max(min, 16000) * 2);
+                    if (ar == null) {
                         lastError = "audio_init";
-                        try {
-                            ar.release();
-                        } catch (Throwable ignore) {
-                        }
-                        ar = null;
                         Thread.sleep(2500);
                         continue;
                     }
@@ -174,6 +217,7 @@ public class JexiListenService extends Service {
                     Thread.sleep(50);
                     continue;
                 }
+                VoskEngine.applyGain(buf, n);
                 String text;
                 if (rec.acceptWaveForm(buf, n)) {
                     text = textOf(rec.getResult(), "text");
@@ -183,7 +227,7 @@ public class JexiListenService extends Service {
                 if (text.length() > 0) {
                     lastHeard = text;
                     if (System.currentTimeMillis() > cooldownUntil && matches(text)) {
-                        cooldownUntil = System.currentTimeMillis() + 6000L;
+                        cooldownUntil = System.currentTimeMillis() + 5000L;
                         onWake();
                     }
                 }
@@ -275,12 +319,22 @@ public class JexiListenService extends Service {
         }
         if (arr.length() == 0) return false;
         String padded = " " + t + " ";
+        String[] heardTokens = t.split(" ");
         for (int i = 0; i < arr.length(); i++) {
             String v = norm(arr.optString(i, ""));
             if (v.length() < 3) continue;
             if (padded.contains(" " + v + " ")) return true;
             int tokens = v.split(" ").length;
-            if (v.length() >= 6 && lev(tail(t, tokens), v) <= 1) return true;
+            if (v.length() >= 5 && lev(tail(t, tokens), v) <= (v.length() >= 9 ? 2 : 1)) return true;
+            // the name itself (longest word of the phrase) heard loosely, e.g. "chek si" for "jeksi"
+            String key = "";
+            String[] vt = v.split(" ");
+            for (int k = 0; k < vt.length; k++) if (vt[k].length() > key.length()) key = vt[k];
+            if (key.length() >= 4 && heardTokens.length <= 6) {
+                for (int k = 0; k < heardTokens.length; k++) {
+                    if (lev(heardTokens[k], key) <= (key.length() >= 6 ? 2 : 1)) return true;
+                }
+            }
         }
         return false;
     }
@@ -290,6 +344,12 @@ public class JexiListenService extends Service {
         LaunchFlag.set("listen");
         paused = true;
         pausedUntil = System.currentTimeMillis() + 25000L;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE, "jexi:wake");
+            wl.acquire(10000L);
+        } catch (Throwable ignore) {
+        }
         try {
             new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70).startTone(ToneGenerator.TONE_PROP_ACK, 160);
         } catch (Throwable ignore) {

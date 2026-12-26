@@ -5,6 +5,7 @@
   let pending = null; // {type:'confirm'|'slot', ...}
   let failures = 0;
   const flags = { mission: false, operating: false, stopOp: false };
+  let lastText = '';
   const env = () => ({ aiName: J.S.profile.aiName, userName: J.S.profile.userName, now: new Date() });
   const fmtMoney = (n) => J.fmtNum(n) + ' تومان';
 
@@ -13,7 +14,14 @@
     if (r.choices) {
       io.choices({
         prompt: 'کدوم یکی؟',
-        items: r.choices.map((c) => ({ label: c.label, run: async () => showResult(io, await J.tools.act(tool, c.args), tool, c.args) })),
+        items: r.choices.map((c) => ({
+          label: c.label,
+          run: async () => {
+            const q = (args && (args.to || args.name)) || '';
+            if (q && c.args && c.args.number) J.learn.addNick(q, c.args.to || '', c.args.number);
+            await showResult(io, await J.tools.act(tool, c.args), tool, c.args);
+          },
+        })),
       });
       return;
     }
@@ -195,9 +203,27 @@
 
   // ---- offline Persian voice ------------------------------------------------------------------------
   async function voiceInstall(io) {
-    const caps = await J.voice.refreshCaps();
-    if (caps.ttsFa) { io.say('صدای فارسی همین الان آماده‌ست ✅' + (caps.ttsEngine ? ' (موتور: ' + caps.ttsEngine + ')' : '') + '. اگه صدا نمیاد، تو تنظیمات «جواب‌ها رو با صدا بگو» رو روشن کن.'); return; }
+    const st = await J.voiceKit.state();
+    if (st.ttsFa) { io.say('صدای فارسی همین الان آماده‌ست ✅' + (st.engine ? ' (موتور: ' + st.engine + ')' : '') + '. اگه صدا نمیاد، تو تنظیمات «جواب‌ها رو با صدا بگو» رو روشن کن.'); return; }
+    if (st.engineInstalled) {
+      io.say('موتور صدای فارسی روی گوشی نصبه (دوباره دانلود لازم نیست)؛ دارم فعالش می‌کنم…');
+      const ok = await J.voiceKit.activate(st.enginePkg);
+      if (ok) { io.say('فعال شد 🎉 از این به بعد باهات حرف می‌زنم.', { mood: 'happy', silent: true }); J.voice.speak(J.tpl('سلام {u}! حالا می‌تونم باهات حرف بزنم.')); }
+      else {
+        io.say('موتور نصبه ولی هنوز صدا نمیده. بعضی گوشی‌ها لازم دارن یک بار برنامهٔ موتور باز بشه یا از تنظیمات صدا انتخابش کنی.');
+        io.choices({ prompt: '', items: [
+          { label: '▶️ باز کردن برنامهٔ موتور', run: async () => { await J.voiceKit.openEngine(st.enginePkg); } },
+          { label: '⚙️ تنظیمات صدای گوشی', run: async () => { await J.native.call('openSettings', { page: 'tts' }); } },
+          { label: '🔍 دوباره امتحان', run: async () => voiceInstall(io) },
+        ] });
+      }
+      return;
+    }
     if (!J.voiceKit.available()) { io.say('نصب خودکار صدا تو این بیلد نیست. یه موتور «تبدیل متن به گفتار فارسی» نصب کن و در تنظیمات صدای گوشی فعالش کن؛ بعدش جکسی خودش پیداش می‌کنه.'); return; }
+    if (st.apkReady) {
+      askConfirm(io, { label: 'فایل نصب صدا قبلاً دانلود شده. بدون دانلود دوباره، همین الان نصبش کنم؟ (اندروید ازت تأیید می‌گیره)', run: async (yes) => { if (!yes) { io.say(J.say('cancelled')); return; } const ok = await J.voiceKit.install(); if (ok) io.say('صفحهٔ نصب باز شد؛ «نصب» رو بزن 🔊'); } });
+      return;
+    }
     askConfirm(io, {
       label: 'گوشی‌ت صدای فارسی نداره. می‌تونم یه موتور صدای فارسی آفلاین (حدود ۸۵ مگابایت) دانلود و نصب کنم؛ اندروید موقع نصب ازت تأیید می‌گیره و بعدش جکسی خودش ازش استفاده می‌کنه. شروع کنم؟',
       run: async (yes) => {
@@ -207,6 +233,30 @@
         else io.say(r.reason === 'not_found' ? 'سرور صدا در دسترس نیست (احتمالاً فیلترینگ). با فیلترشکن دوباره بگو «صدای فارسی نصب کن».' : 'نتونستم دانلود رو شروع کنم.');
       },
     });
+  }
+
+  // ---- status report (so problems can be described exactly) ----------------------------------------
+  async function diag(io) {
+    const L = ['گزارش وضعیت جکسی (نسخهٔ ۱٫۳)'];
+    let info = {}; let perms = {};
+    try { info = await J.native.call('getDeviceInfo'); } catch (e) { L.push('بخش اندرویدی: در دسترس نیست'); }
+    try { perms = await J.native.call('checkPermissions'); } catch (e) { /* ignore */ }
+    L.push('گوشی: ' + (info.brand || '?') + ' ' + (info.model || '') + ' · اندروید API ' + (info.sdk || '?') + ' · باتری ' + (info.battery != null ? info.battery : '?') + '٪');
+    L.push('بخش‌های این بیلد: مغز آفلاین ' + (J.native.has('JexiBrain') ? '✓' : '✗') + ' · هی‌جکسی ' + (J.native.has('JexiWake') ? '✓' : '✗') + ' · پیام‌ها ' + (J.native.has('JexiMsg') ? '✓' : '✗') + ' · نصب صدا ' + (J.native.has('JexiVoice') ? '✓' : '✗'));
+    L.push('اجازه‌ها: ' + ['mic', 'contacts', 'call', 'sms', 'location'].map((k) => k + '=' + (perms[k] || '?')).join(' ، '));
+    L.push('تشخیص گفتار: گوشی=' + (info.sttSystem ? '✓' : '✗') + ' آفلاین=' + (info.voskModel ? '✓' : '✗') + ' (انتخاب: ' + J.S.settings.stt + ')');
+    L.push('صدای فارسی: ' + (info.ttsFa ? '✓' : '✗') + ' موتور=' + (info.ttsEngine || 'پیش‌فرض'));
+    L.push('کنترل صفحه=' + (info.a11y ? '✓' : '✗') + ' ، خواندن اعلان‌ها=' + (info.notifListener ? '✓' : '✗'));
+    L.push('تنظیمات: تأیید قبل از اقدام=' + J.S.settings.confirm + ' ، مکالمهٔ پیوسته=' + J.S.settings.callMode + ' ، قفل‌صفحه=' + J.S.settings.lockScreen + ' ، مغز=' + J.S.settings.provider + '/' + J.S.settings.local.state);
+    if (J.wake.available()) {
+      const w = await J.wake.status();
+      L.push('هی‌جکسی: اجرا=' + (w.running ? '✓' : '✗') + ' مدل=' + (w.model ? '✓' : '✗') + ' نمایش‌روی‌برنامه‌ها=' + (w.overlay ? '✓' : '✗') + (w.heard ? ' ، آخرین شنیده: «' + w.heard + '»' : '') + (w.error ? ' ، خطا: ' + w.error : '') + ' ، آموزش‌دیده=' + (J.S.settings.wake.variants || []).length);
+    }
+    const errs = J.S.errors.slice(-4).map((e) => e.w + ': ' + e.m);
+    L.push('خطاهای اخیر: ' + (errs.length ? errs.join(' | ') : 'ندارد'));
+    const txt = L.join('\n');
+    io.say(txt, { noSave: true });
+    io.choices({ prompt: '', items: [{ label: '📋 کپی گزارش', run: async () => { try { await J.native.call('copyText', { text: txt }); io.say('کپی شد؛ می‌تونی برای پشتیبان بفرستی.', { silent: true }); } catch (e) { io.say('کپی نشد.', { silent: true }); } } }] });
   }
 
   // ---- run one understood intent -----------------------------------------------------------------
@@ -266,6 +316,36 @@
         return;
       case 'operate':
         return askConfirm(io, { label: 'می‌خوای «' + a.goal + '» رو خودم روی صفحه انجام بدم؟ هر لحظه بگی «بس کن» متوقف می‌شم و هیچ‌وقت پرداخت یا انتقال پول انجام نمی‌دم.', run: async (yes) => { if (yes) operator(io, a.goal); else io.say(J.say('cancelled')); } });
+      case 'diag': return diag(io);
+      case 'bye':
+        io.say(J.say('bye'), { mood: 'happy' });
+        if (io.endCall) io.endCall();
+        return;
+      case 'listen':
+        if (io.startCall) { io.say(J.say('ack'), { silent: true }); io.startCall(false); }
+        return;
+      case 'meant': {
+        const prev = m.prevText;
+        if (!prev || !a.text) return io.say('نفهمیدم منظورت چی بوده؛ بگو «منظورم … بود».');
+        J.learn.addAlias(prev, a.text);
+        io.say('باشه، یاد گرفتم: وقتی بگی «' + prev + '» یعنی «' + a.text + '». انجامش می‌دم 👍', { silent: true });
+        return handle(a.text, io, true);
+      }
+      case 'qa':
+        if (!J.learn.addQA(a.q, a.a)) return io.say('نفهمیدم چی رو یاد بگیرم؛ بگو «وقتی پرسیدم X بگو Y».');
+        return io.say('باشه! از این به بعد وقتی بپرسی «' + a.q + '» می‌گم «' + a.a + '» ✅');
+      case 'calc': {
+        if (a.value === null || a.value === undefined) return io.say('این محاسبه جواب نداره 😅');
+        const v = a.value;
+        const txt = Number.isInteger(v) ? (Math.abs(v) >= 1000 ? J.fmtNum(v) : J.faDigits(String(v))) : J.faDigits(String(v).replace('.', '٫'));
+        return io.say(J.faDigits(a.expr) + ' = ' + txt);
+      }
+      case 'dice': {
+        if (a.kind === 'dice') return io.say('تاس رو انداختم: ' + J.faDigits(1 + Math.floor(Math.random() * 6)) + ' 🎲');
+        if (a.kind === 'coin') return io.say(Math.random() < 0.5 ? 'شیر 🪙' : 'خط 🪙');
+        const lo = Math.min(a.lo, a.hi); const hi = Math.max(a.lo, a.hi);
+        return io.say('عددم: ' + J.faDigits(lo + Math.floor(Math.random() * (hi - lo + 1))) + ' 🎯');
+      }
       case 'upgrade': return upgrade(io, a.op);
       case 'reply':
         if (!a.text) return askSlot(io, 'text', a, 'reply', 'چی بنویسم؟');
@@ -312,6 +392,15 @@
       return;
     }
     failures++;
+    const sug = J.rank(text, CATALOG, (x) => x.t, 0.3).slice(0, 3).map((r) => r.item);
+    if (sug.length) {
+      io.say(J.say('unknown_short'));
+      io.choices({
+        prompt: 'منظورت یکی از این‌ها بود؟ (انتخاب کنی، یادش می‌گیرم)',
+        items: sug.map((x) => ({ label: x.t, run: async () => { if (x.learn) J.learn.addAlias(text, x.t); await handle(x.t, io, true); } })),
+      });
+      return;
+    }
     const words = J.norm(text).split(' ').length;
     if (words >= 3 || failures >= 2) {
       io.say(J.say('unknown_nobrain'));
@@ -321,10 +410,25 @@
     }
   }
 
+  // example commands used for "did you mean ...?" (learn: true = safe to remember the exact sentence)
+  const CATALOG = [
+    { t: 'چراغ قوه رو روشن کن', learn: true }, { t: 'چراغ قوه رو خاموش کن', learn: true }, { t: 'ساعت چنده', learn: true }, { t: 'باتری چنده', learn: true },
+    { t: 'هوا چطوره', learn: true }, { t: 'صدا رو زیاد کن', learn: true }, { t: 'صدا رو کم کن', learn: true }, { t: 'آهنگ بعدی', learn: true }, { t: 'آهنگ قبلی', learn: true },
+    { t: 'برگرد', learn: true }, { t: 'برو صفحه اصلی', learn: true }, { t: 'پیام های جدید رو بخون', learn: true }, { t: 'اعلان هام رو بخون', learn: true },
+    { t: 'ماموریت امروز', learn: true }, { t: 'چطور پول دربیارم', learn: true }, { t: 'دوربین رو باز کن', learn: true }, { t: 'یه جوک بگو', learn: true },
+    { t: 'کارهام چیه', learn: true }, { t: 'یادداشت هام رو بخون', learn: true }, { t: 'خودت رو باهوش تر کن', learn: true }, { t: 'همیشه گوش به زنگ باش', learn: true },
+    { t: 'صدای فارسی نصب کن', learn: true }, { t: 'اسکرین شات بگیر', learn: true }, { t: 'گوشی رو قفل کن', learn: true },
+    { t: 'به مامان زنگ بزن', learn: false }, { t: 'به علی پیامک بده که دیر میرسم', learn: false }, { t: 'ساعت ۷ صبح بیدارم کن', learn: false },
+    { t: 'تایمر ۱۰ دقیقه بذار', learn: false }, { t: 'فردا ساعت ۹ یادم بنداز برم دکتر', learn: false }, { t: 'اینستاگرام رو باز کن', learn: false },
+    { t: 'سرچ کن بهترین رستوران', learn: false }, { t: 'مسیر تا میدان آزادی', learn: false },
+  ];
+
   // ---- entry point ---------------------------------------------------------------------------------------
-  async function handle(text, io) {
+  async function handle(text, io, internal) {
     text = String(text || '').trim();
     if (!text) return;
+    const prevText = lastText;
+    if (!internal) lastText = text;
     if (pending) {
       if (pending.type === 'confirm') {
         const yn = J.nlu.yesNo(text);
@@ -348,8 +452,10 @@
     }
     const al = J.learn.alias(text);
     if (al) text = al;
+    const qa = J.learn.qa(text);
+    if (qa) { io.say(qa.a); return; }
     const m = J.nlu.match(text, env());
-    if (m) { failures = 0; return runIntent(m, io); }
+    if (m) { failures = 0; m.prevText = prevText; return runIntent(m, io); }
     const learned = J.learn.find(text);
     if (learned) {
       J.learn.hit(learned);

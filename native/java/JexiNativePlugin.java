@@ -75,6 +75,7 @@ public class JexiNativePlugin extends Plugin {
     private volatile boolean ttsReady = false;
     private volatile boolean ttsFa = false;
     private volatile String ttsEngine = "";
+    private volatile Locale faLocale = new Locale("fa", "IR");
     private boolean torchOn = false;
 
     @Override
@@ -722,13 +723,18 @@ public class JexiNativePlugin extends Plugin {
     }
 
     private boolean checkFa(TextToSpeech t) {
-        try {
-            int r = t.isLanguageAvailable(new Locale("fa", "IR"));
-            if (r < TextToSpeech.LANG_AVAILABLE) r = t.isLanguageAvailable(new Locale("fa"));
-            return r >= TextToSpeech.LANG_AVAILABLE;
-        } catch (Throwable e) {
-            return false;
+        Locale[] cands = {new Locale("fa", "IR"), new Locale("fa"), new Locale("fas", "IRN"), new Locale("fas"), new Locale("per")};
+        for (int i = 0; i < cands.length; i++) {
+            try {
+                int r = t.isLanguageAvailable(cands[i]);
+                if (r >= TextToSpeech.LANG_AVAILABLE) {
+                    faLocale = cands[i];
+                    return true;
+                }
+            } catch (Throwable ignore) {
+            }
         }
+        return false;
     }
 
     private void adoptTts(TextToSpeech t, String pkg, boolean fa) {
@@ -781,6 +787,7 @@ public class JexiNativePlugin extends Plugin {
             return;
         }
         boolean fa = checkFa(t);
+        if (!fa && enginePkg != null && enginePkg.equals(sp().getString("tts_force", ""))) fa = true;
         adoptTts(t, enginePkg, fa);
         if (!fa && allowProbe) probeEngines(t);
     }
@@ -833,6 +840,104 @@ public class JexiNativePlugin extends Plugin {
         } catch (Throwable t) {
             probeNext(pkgs, idx + 1);
         }
+    }
+
+    @PluginMethod
+    public void ttsEngines(PluginCall call) {
+        JSObject r = new JSObject();
+        JSArray arr = new JSArray();
+        try {
+            if (tts != null) {
+                for (TextToSpeech.EngineInfo e : tts.getEngines()) {
+                    JSObject o = new JSObject();
+                    o.put("name", String.valueOf(e.name));
+                    o.put("label", String.valueOf(e.label));
+                    arr.put(o);
+                }
+                r.put("default", String.valueOf(tts.getDefaultEngine()));
+            }
+        } catch (Throwable t) {
+            r.put("error", String.valueOf(t));
+        }
+        r.put("engines", arr);
+        r.put("current", ttsEngine);
+        r.put("fa", ttsFa);
+        call.resolve(r);
+    }
+
+    /** Use this engine for Persian; force=true even if the engine does not announce Persian support. */
+    @PluginMethod
+    public void ttsUseEngine(PluginCall call) {
+        String pkg = call.getString("pkg");
+        Boolean force = call.getBoolean("force", false);
+        if (pkg == null || pkg.length() == 0) {
+            call.reject("no_pkg");
+            return;
+        }
+        SharedPreferences.Editor e = sp().edit();
+        e.putString("tts_engine", pkg);
+        if (force != null && force.booleanValue()) e.putString("tts_force", pkg);
+        else e.remove("tts_force");
+        e.apply();
+        try {
+            if (tts != null) tts.shutdown();
+        } catch (Throwable ignore) {
+        }
+        ttsReady = false;
+        ttsFa = false;
+        createTts(pkg, false);
+        call.resolve();
+    }
+
+    /** Keeps the screen on and shows the app above the lock screen (used for hands-free conversations). */
+    @PluginMethod
+    public void lockMode(final PluginCall call) {
+        Boolean onB = call.getBoolean("on", false);
+        final boolean on = onB != null && onB.booleanValue();
+        try {
+            getActivity().runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        android.app.Activity a = getActivity();
+                        int f = android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                | android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON;
+                        int k = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                        if (Build.VERSION.SDK_INT >= 27) {
+                            a.setShowWhenLocked(on);
+                            a.setTurnScreenOn(on);
+                        } else if (on) {
+                            a.getWindow().addFlags(f);
+                        } else {
+                            a.getWindow().clearFlags(f);
+                        }
+                        if (on) a.getWindow().addFlags(k);
+                        else a.getWindow().clearFlags(k);
+                    } catch (Throwable ignore) {
+                    }
+                }
+            });
+        } catch (Throwable ignore) {
+        }
+        call.resolve();
+    }
+
+    /** Sends the app to the background (the "Hey Jexi" listener takes over again). */
+    @PluginMethod
+    public void goBackground(final PluginCall call) {
+        try {
+            getActivity().runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        getActivity().moveTaskToBack(true);
+                    } catch (Throwable ignore) {
+                    }
+                }
+            });
+        } catch (Throwable ignore) {
+        }
+        call.resolve();
     }
 
     @PluginMethod
@@ -908,7 +1013,7 @@ public class JexiNativePlugin extends Plugin {
                 call.resolve(r);
                 return;
             }
-            loc = new Locale("fa", "IR");
+            loc = faLocale;
         } else {
             loc = new Locale(lang);
         }

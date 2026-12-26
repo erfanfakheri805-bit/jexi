@@ -36,6 +36,10 @@ public class JexiWakePlugin extends Plugin {
         SharedPreferences.Editor e = prefs().edit();
         JSArray v = call.getArray("variants");
         if (v != null) e.putString("wake_variants", v.toString());
+        JSArray g = call.getArray("grammar");
+        if (g != null) e.putString("wake_grammar", g.toString());
+        Boolean gon = call.getBoolean("grammarOn");
+        if (gon != null) e.putBoolean("wake_grammar_on", gon.booleanValue());
         String s;
         s = call.getString("title");
         if (s != null) e.putString("wake_title", s);
@@ -107,6 +111,16 @@ public class JexiWakePlugin extends Plugin {
         Boolean p = call.getBoolean("paused", false);
         JexiListenService.paused = p != null && p.booleanValue();
         if (!JexiListenService.paused) JexiListenService.pausedUntil = 0L;
+        try {
+            NotificationManager nm = (NotificationManager) ctx().getSystemService(Context.NOTIFICATION_SERVICE);
+            nm.cancel(JexiListenService.NID_ALERT);
+        } catch (Throwable ignore) {
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void dismissAlert(PluginCall call) {
         try {
             NotificationManager nm = (NotificationManager) ctx().getSystemService(Context.NOTIFICATION_SERVICE);
             nm.cancel(JexiListenService.NID_ALERT);

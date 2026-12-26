@@ -105,20 +105,47 @@
 
   K.allowInstall = async function () { try { await J.native.callPlug('JexiVoice', 'openInstallSettings'); } catch (e) { /* ignore */ } };
 
-  /** called when the user comes back from the installer */
-  K.afterInstall = async function () {
-    const s = st();
-    if (s.state !== 'installing') return false;
-    try { await J.native.call('ttsRescan'); } catch (e) { /* ignore */ }
-    await J.sleep(3500);
+  /** what is the state of the offline Persian voice on this phone? */
+  K.state = async function () {
     const caps = await J.voice.refreshCaps();
-    if (caps.ttsFa) { s.state = 'ready'; J.save(); emit({ type: 'ready', engine: caps.ttsEngine }); return true; }
-    await J.sleep(3000);
-    const caps2 = await J.voice.refreshCaps();
-    if (caps2.ttsFa) { s.state = 'ready'; J.save(); emit({ type: 'ready', engine: caps2.ttsEngine }); return true; }
-    emit({ type: 'not_ready' });
+    let info = {};
+    if (K.available()) { try { info = await J.native.callPlug('JexiVoice', 'info'); } catch (e) { /* ignore */ } }
+    return { ttsFa: !!caps.ttsFa, engine: caps.ttsEngine || '', engineInstalled: !!info.engineInstalled, enginePkg: info.enginePkg || '', apkReady: !!info.apkReady, canInstall: info.canInstall !== false, abi: info.abi || '' };
+  };
+
+  /** the engine app is on the phone: make Jexi use it (even if it does not announce Persian) */
+  K.activate = async function (pkg) {
+    try { await J.native.call('ttsUseEngine', { pkg, force: true }); } catch (e) { return false; }
+    await J.sleep(2500);
+    let caps = await J.voice.refreshCaps();
+    if (!caps.ttsFa) { await J.sleep(2500); caps = await J.voice.refreshCaps(); }
+    if (caps.ttsFa) { const s = st(); s.state = 'ready'; J.save(); emit({ type: 'ready', engine: caps.ttsEngine }); return true; }
     return false;
   };
+
+  /** runs at start-up and when the user comes back from the installer */
+  K.autoActivate = async function () {
+    if (!K.available()) return false;
+    const s = await K.state();
+    if (s.ttsFa || !s.engineInstalled) return !!s.ttsFa;
+    return K.activate(s.enginePkg);
+  };
+
+  K.afterInstall = async function () {
+    if (!K.available()) return false;
+    const was = st().state;
+    const s = await K.state();
+    if (s.ttsFa) { if (was === 'installing') { st().state = 'ready'; J.save(); emit({ type: 'ready', engine: s.engine }); } return true; }
+    if (s.engineInstalled) {
+      const ok = await K.activate(s.enginePkg);
+      if (!ok) emit({ type: 'not_ready' });
+      return ok;
+    }
+    if (was === 'installing') emit({ type: 'not_installed' });
+    return false;
+  };
+
+  K.openEngine = async function (pkg) { try { await J.native.callPlug('JexiVoice', 'openEngineApp', { pkg }); return true; } catch (e) { return false; } };
 
   K.cancel = async function () {
     stopWatch();

@@ -34,12 +34,25 @@
     return cApps.list;
   }
 
+  // words people save contacts under in English
+  const REL = { 'مامان': ['mom', 'mother', 'mama', 'maman', 'mum', 'مادر'], 'بابا': ['dad', 'father', 'baba', 'papa', 'پدر'], 'داداش': ['brother', 'dadash', 'bro'],
+    'ابجی': ['sister', 'abji', 'sis'], 'خواهر': ['sister', 'sis'], 'برادر': ['brother', 'bro'], 'همسر': ['wife', 'husband', 'hubby'], 'عمو': ['uncle', 'amoo'],
+    'خاله': ['aunt', 'khale'], 'دایی': ['uncle', 'dayi'], 'عمه': ['aunt', 'ameh'], 'مادربزرگ': ['grandma', 'granny'], 'پدربزرگ': ['grandpa'],
+    'خونه': ['home', 'house'], 'محل کار': ['work', 'office'] };
+
   async function findContacts(q) {
     const list = await contacts();
-    const ranked = J.rank(q, list, (c) => c.name, 0.6);
+    const qn = J.norm(q);
+    const alts = (REL[qn] || []).map((x) => J.norm(x));
+    const scored = list.map((c) => {
+      const cn = J.norm(c.name);
+      let sc = Math.max(J.score(qn, cn), J.crossScore(q, c.name));
+      alts.forEach((an) => { const s2 = J.score(an, cn); if (s2 > sc) sc = s2; });
+      return { item: c, score: sc };
+    }).filter((x) => x.score >= 0.6).sort((x, y) => y.score - x.score);
     const seen = new Set();
     const out = [];
-    for (const r of ranked) {
+    for (const r of scored) {
       const key = r.item.number.replace(/[^0-9+]/g, '');
       if (seen.has(key)) continue;
       seen.add(key);
@@ -53,6 +66,8 @@
     if (a.number) return { number: a.number, label: (a.to && !/^\+?[\d ]+$/.test(J.enDigits(a.to))) ? a.to : a.number };
     const q = (a.to || a.name || '').trim();
     if (!q) return { error: 'به کی؟' };
+    const nk = J.learn.nick(q);
+    if (nk && nk.number) return { number: nk.number, label: nk.name || q };
     if (/^\+?[\d ]{5,}$/.test(J.enDigits(q))) { const n = J.enDigits(q).replace(/ /g, ''); return { number: n, label: n }; }
     let found;
     try { found = await findContacts(q); } catch (e) {
@@ -147,11 +162,13 @@
   async function a11yLess(fn, msg) { try { return await fn(); } catch (e) { return bad(msg); } }
 
   T.call = async (a) => a11yLess(async () => {
+    await perm('call');
     const r = await N().call('dial', { number: a.number, direct: true });
     return ok(r.direct ? 'دارم زنگ می‌زنم 📞' : 'شماره‌گیر رو باز کردم؛ چون اجازهٔ «تماس مستقیم» نداده بودی، خودت دکمهٔ تماس رو بزن.');
   }, 'نتونستم تماس بگیرم.');
 
   T.sms = async (a) => a11yLess(async () => {
+    await perm('sms');
     const r = await N().call('sendSms', { number: a.number, text: a.text });
     if (r.sent) return ok('پیام فرستاده شد ✉️');
     return ok('برنامهٔ پیامک رو با متن آماده باز کردم؛ چون اجازهٔ «ارسال پیامک» نداده بودی، خودت دکمهٔ ارسال رو بزن.');
@@ -176,10 +193,12 @@
       if (p.display !== 'granted') p = await LN.requestPermissions();
       if (p.display !== 'granted') return bad('برای یادآوری باید اجازهٔ «اعلان» رو بدی.');
       const id = Math.floor((Date.now() / 1000) % 2000000000) + Math.floor(Math.random() * 1000);
-      await LN.schedule({ notifications: [{ id, title: J.S.profile.aiName || 'جکسی', body: a.text || 'یادآوری', schedule: { at: new Date(a.at), allowWhileIdle: true }, smallIcon: 'ic_stat_jexi', extra: { type: 'reminder' } }] });
-      J.S.reminders.push({ id, text: a.text, at: a.at });
-      J.save();
       const d = new Date(a.at);
+      const sched = a.repeat === 'day' ? { on: { hour: d.getHours(), minute: d.getMinutes() }, allowWhileIdle: true } : { at: new Date(a.at), allowWhileIdle: true };
+      await LN.schedule({ notifications: [{ id, title: J.S.profile.aiName || 'جکسی', body: a.text || 'یادآوری', schedule: sched, smallIcon: 'ic_stat_jexi', extra: { type: 'reminder' } }] });
+      J.S.reminders.push({ id, text: a.text, at: a.at, repeat: a.repeat || '' });
+      J.save();
+      if (a.repeat === 'day') return ok('باشه! هر روز ساعت ' + J.faDigits(J.fmtTimeFa(d)) + ' یادآوری می‌کنم: «' + (a.text || '') + '» 🔔');
       return ok('باشه! ' + J.fmtDateFa(d) + ' ساعت ' + J.faDigits(J.fmtTimeFa(d)) + ' یادآوری می‌کنم: «' + (a.text || '') + '» 🔔');
     } catch (e) { return bad('نتونستم یادآوری رو تنظیم کنم.'); }
   };
@@ -199,7 +218,7 @@
         }
       }
       if (!best) {
-        const ranked = J.rank(q, list, (x) => x.label, 0.6);
+        const ranked = J.rankX(q, list, (x) => x.label, 0.6);
         if (ranked.length) best = ranked[0].item;
       }
       if (!best) return bad('برنامه‌ای به اسم «' + q + '» روی گوشی پیدا نکردم.');
